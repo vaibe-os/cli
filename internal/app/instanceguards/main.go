@@ -17,7 +17,7 @@ import (
 func Main(ctx context.Context, cmd *cli.Command) error {
 	format := cmd.String("format")
 	if cmd.NArg() != 0 || (format != "text" && format != "json") {
-		return cli.Exit("usage: vaibe instance guards [--format text|json]", 2)
+		return cli.Exit("usage: vaibe instance guards [--format text|json] [--verbose]", 2)
 	}
 	start, err := os.Getwd()
 	if err != nil {
@@ -26,9 +26,17 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 
 	report := guards.Run(ctx, repository.Instances{}, repository.Guards{Renderer: native.Renderer{}}, start)
 	if format == "json" {
-		err = json.NewEncoder(cmd.Writer).Encode(report)
+		encoder := json.NewEncoder(cmd.Writer)
+		if cmd.Bool("verbose") {
+			err = encoder.Encode(struct {
+				guards.Report
+				Checks []guards.CheckResult `json:"checks"`
+			}{Report: report, Checks: report.Checks})
+		} else {
+			err = encoder.Encode(report)
+		}
 	} else {
-		err = printReport(cmd.Writer, report)
+		err = printReport(cmd.Writer, report, cmd.Bool("verbose"))
 	}
 	if err != nil {
 		return cli.Exit(err, 2)
@@ -39,10 +47,17 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
-func printReport(out io.Writer, report guards.Report) error {
+func printReport(out io.Writer, report guards.Report, verbose bool) error {
 	if report.ChecksRun == 0 && len(report.Errors) == 0 {
 		_, err := fmt.Fprintln(out, "No guard definitions were found in the installed packages or .vaibe/instance/guards/. No checks ran.")
 		return err
+	}
+	if verbose {
+		for _, check := range report.Checks {
+			if _, err := fmt.Fprintf(out, "[%s] %s (%d findings) %s\n", check.Status, check.Guard, check.Findings, check.Path); err != nil {
+				return err
+			}
+		}
 	}
 	for _, finding := range report.Findings {
 		if _, err := fmt.Fprintf(out, "%s %s %s: %s\n", finding.Severity, finding.Guard, finding.Path, finding.Message); err != nil {

@@ -55,6 +55,7 @@ func main() {
 						Usage: "Check instance invariants without changing files",
 						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "format", Value: "text", Usage: "Output format (text or json)"},
+							&cli.BoolFlag{Name: "verbose", Usage: "Show the status of each guard check"},
 						},
 						Action: instanceguards.Main,
 					},

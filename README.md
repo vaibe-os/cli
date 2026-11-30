@@ -55,6 +55,8 @@ adding a package, the path you enter is relative to your current directory.
 ```sh
 vaibe instance guards
 vaibe instance guards --format json
+vaibe instance guards --verbose
+vaibe instance guards --format json --verbose
 ```
 
 The command runs declarative checks from the active packages and
@@ -65,6 +67,10 @@ warnings. The project-manager package checks projects and tasks. Exit code `0` m
 the run completed without errors, `1` means a guard found an error-level
 violation, and `2` means a check could not run or a definition was invalid.
 Warning-level findings alone use exit code `0`.
+
+Use `--verbose` to see each guard's status (`passed`, `warning`, `failed`, or
+`incomplete`), its manifest path, and its finding count. In JSON, these details
+appear in the `checks` array.
 
 ## Configure harnesses
 

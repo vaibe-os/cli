@@ -19,10 +19,23 @@ type Report struct {
 	ChecksRun int                   `json:"checks_run"`
 	Findings  []entity.GuardFinding `json:"findings"`
 	Errors    []entity.GuardError   `json:"errors"`
+	Checks    []CheckResult         `json:"-"`
+}
+
+type CheckResult struct {
+	Guard    string `json:"guard"`
+	Check    string `json:"check,omitempty"`
+	Path     string `json:"path"`
+	Status   string `json:"status"`
+	Findings int    `json:"findings"`
 }
 
 func Run(ctx context.Context, instances Instances, checks Checks, start string) Report {
-	report := Report{Findings: []entity.GuardFinding{}, Errors: []entity.GuardError{}}
+	report := Report{
+		Findings: []entity.GuardFinding{},
+		Errors:   []entity.GuardError{},
+		Checks:   []CheckResult{},
+	}
 	root, err := instances.Find(start)
 	if err != nil {
 		report.Errors = append(report.Errors, entity.GuardError{Message: err.Error()})
@@ -30,6 +43,13 @@ func Run(ctx context.Context, instances Instances, checks Checks, start string) 
 	}
 	definitions, problems := checks.Discover(root)
 	report.Errors = append(report.Errors, problems...)
+	for _, problem := range problems {
+		if problem.Guard != "" {
+			report.Checks = append(report.Checks, CheckResult{
+				Guard: problem.Guard, Path: problem.Path, Status: "incomplete",
+			})
+		}
+	}
 	for _, guard := range definitions {
 		if ctx.Err() != nil {
 			report.Errors = append(report.Errors, entity.GuardError{Message: ctx.Err().Error()})
@@ -37,11 +57,26 @@ func Run(ctx context.Context, instances Instances, checks Checks, start string) 
 		}
 		findings, err := checks.Check(ctx, root, guard)
 		report.Findings = append(report.Findings, findings...)
-		if err != nil {
-			report.Errors = append(report.Errors, entity.GuardError{Guard: guard.ID, Path: guard.ManifestPath, Message: err.Error()})
-			continue
+		result := CheckResult{
+			Guard: guard.ID, Check: guard.Check, Path: guard.ManifestPath, Findings: len(findings),
+			Status: "passed",
 		}
-		report.ChecksRun++
+		if err != nil {
+			result.Status = "incomplete"
+			report.Errors = append(report.Errors, entity.GuardError{Guard: guard.ID, Path: guard.ManifestPath, Message: err.Error()})
+		} else {
+			report.ChecksRun++
+			if len(findings) > 0 {
+				result.Status = "warning"
+				for _, finding := range findings {
+					if finding.Severity == "error" {
+						result.Status = "failed"
+						break
+					}
+				}
+			}
+		}
+		report.Checks = append(report.Checks, result)
 	}
 	return report
 }
