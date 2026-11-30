@@ -38,7 +38,10 @@ vaibe package install ../shared-skills
 vaibe package install https://github.com/example/shared-skills.git@v1.0.0
 ```
 
-With no source, the command installs missing dependencies from `vaibe.yaml`.
+With no source, the command installs missing dependencies from `vaibe.yaml` and
+refreshes installed packages that track a Git branch, including the default
+branch when the Git source has no revision. Packages pinned to tags keep their
+installed copy.
 With a source, it installs the package and adds the dependency to the manifest.
 The package's own `vaibe.yaml` supplies its name under `.vaibe/packages/`.
 Relative sources in the manifest are resolved from the instance root. When

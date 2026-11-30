@@ -15,6 +15,34 @@ import (
 
 type Installer struct{}
 
+func (Installer) TracksBranch(ctx context.Context, source entity.PackageSource) (bool, error) {
+	if source.Revision == "" {
+		return !source.Local, nil
+	}
+	branch := "refs/heads/" + source.Revision
+	tag := "refs/tags/" + source.Revision
+	output, err := exec.CommandContext(ctx, "git", "ls-remote", "--refs", "--", source.Location, branch, tag).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return false, fmt.Errorf("resolve Git revision %q: %w\n%s", source.Revision, err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return false, fmt.Errorf("resolve Git revision %q: %w", source.Revision, err)
+	}
+	foundTag := false
+	for line := range strings.SplitSeq(string(output), "\n") {
+		_, ref, _ := strings.Cut(line, "\t")
+		if ref == branch {
+			return true, nil
+		}
+		foundTag = foundTag || ref == tag
+	}
+	if foundTag {
+		return false, nil
+	}
+	return false, fmt.Errorf("Git revision %q was not found as a branch or tag", source.Revision)
+}
+
 func (Installer) Install(ctx context.Context, source entity.PackageSource, destination string) error {
 	if source.Local && source.Revision == "" {
 		root, err := filepath.EvalSymlinks(source.Location)

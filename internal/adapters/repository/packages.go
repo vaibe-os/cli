@@ -21,6 +21,7 @@ var packageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 type Packages struct {
 	Installer interface {
 		Install(ctx context.Context, source entity.PackageSource, destination string) error
+		TracksBranch(ctx context.Context, source entity.PackageSource) (bool, error)
 	}
 }
 
@@ -30,6 +31,8 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 	if err != nil {
 		return err
 	}
+	var installed string
+	var adoptLegacyCore bool
 	for _, entry := range entries {
 		if !entry.IsDir() || !packageName.MatchString(entry.Name()) {
 			continue
@@ -39,7 +42,9 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 		if errors.Is(err, fs.ErrNotExist) {
 			if legacyCore && entry.Name() == "core" {
 				if name, err := readPackageName(path); err == nil && name == "core" {
-					return recordSource(path, source.Dependency)
+					installed = entry.Name()
+					adoptLegacyCore = true
+					break
 				}
 			}
 			continue
@@ -49,9 +54,23 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 		}
 		if string(record) == source.Dependency {
 			if name, err := readPackageName(path); err == nil && name == entry.Name() {
-				return nil
+				installed = entry.Name()
+				break
 			}
 			return fmt.Errorf("invalid cached package at %s", path)
+		}
+	}
+
+	if installed != "" {
+		tracksBranch, err := packages.Installer.TracksBranch(ctx, source)
+		if err != nil {
+			return err
+		}
+		if !tracksBranch {
+			if adoptLegacyCore {
+				return recordSource(filepath.Join(cache, installed), source.Dependency)
+			}
+			return nil
 		}
 	}
 
@@ -68,16 +87,39 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 	if err != nil {
 		return err
 	}
+	if installed != "" && name != installed {
+		return fmt.Errorf("package name changed from %q to %q", installed, name)
+	}
 	destination := filepath.Join(cache, name)
-	if _, err := os.Lstat(destination); err == nil {
-		return fmt.Errorf("package %q is already installed from another source", name)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+	if installed == "" {
+		if _, err := os.Lstat(destination); err == nil {
+			return fmt.Errorf("package %q is already installed from another source", name)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	if err := recordSource(path, source.Dependency); err != nil {
 		return err
 	}
-	return os.Rename(path, destination)
+	if installed == "" {
+		return os.Rename(path, destination)
+	}
+
+	backup, err := os.MkdirTemp(cache, ".backup-*")
+	if err != nil {
+		return err
+	}
+	previous := filepath.Join(backup, "package")
+	if err := os.Rename(destination, previous); err != nil {
+		return errors.Join(err, os.Remove(backup))
+	}
+	if err := os.Rename(path, destination); err != nil {
+		if restoreErr := os.Rename(previous, destination); restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("restore package from %s: %w", previous, restoreErr))
+		}
+		return errors.Join(err, os.Remove(backup))
+	}
+	return os.RemoveAll(backup)
 }
 
 func readPackageName(path string) (string, error) {
