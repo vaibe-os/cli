@@ -74,13 +74,19 @@ func (Instances) Dependencies(root string) ([]string, error) {
 	return dependencies, err
 }
 
-func (Instances) AddDependency(root, dependency string) error {
+func (Instances) SetDependency(root string, index int, dependency string) error {
 	document, dependencies, err := readInstance(root)
 	if err != nil {
 		return err
 	}
+	if index < 0 {
+		index = len(dependencies)
+		dependencies = append(dependencies, dependency)
+	} else {
+		dependencies[index] = dependency
+	}
 	var sequence yaml.Node
-	if err := sequence.Encode(append(dependencies, dependency)); err != nil {
+	if err := sequence.Encode(dependencies); err != nil {
 		return err
 	}
 	mapping := document.Content[0]
@@ -89,7 +95,15 @@ func (Instances) AddDependency(root, dependency string) error {
 		if mapping.Content[i].Value == "dependencies" {
 			value := mapping.Content[i+1]
 			if value.Kind == yaml.SequenceNode {
-				value.Content = append(value.Content, sequence.Content[len(dependencies)])
+				if index == len(value.Content) {
+					value.Content = append(value.Content, sequence.Content[index])
+				} else {
+					node := value.Content[index]
+					replacement := sequence.Content[index]
+					replacement.Style = node.Style
+					replacement.HeadComment, replacement.LineComment, replacement.FootComment = node.HeadComment, node.LineComment, node.FootComment
+					value.Content[index] = replacement
+				}
 			} else {
 				sequence.HeadComment, sequence.LineComment, sequence.FootComment = value.HeadComment, value.LineComment, value.FootComment
 				mapping.Content[i+1] = &sequence

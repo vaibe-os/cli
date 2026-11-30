@@ -11,6 +11,7 @@ import (
 
 	"vaibe-os/cli/internal/app/harness"
 	"vaibe-os/cli/internal/app/installpackage"
+	"vaibe-os/cli/internal/app/instanceguards"
 	"vaibe-os/cli/internal/app/newinstance"
 )
 
@@ -49,6 +50,14 @@ func main() {
 				Name:  "instance",
 				Usage: "Manage vAIbe OS instances",
 				Commands: []*cli.Command{
+					{
+						Name:  "guards",
+						Usage: "Check instance invariants without changing files",
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "format", Value: "text", Usage: "Output format (text or json)"},
+						},
+						Action: instanceguards.Main,
+					},
 					{
 						Name:      "new",
 						Usage:     "Create a vAIbe OS instance",

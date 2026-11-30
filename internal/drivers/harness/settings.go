@@ -6,9 +6,10 @@ import (
 	"path"
 
 	"github.com/pelletier/go-toml/v2"
+	"vaibe-os/cli/internal/entity"
 )
 
-func renderSettings(profile profile, servers map[string]any, rules []string, files map[string][]byte) error {
+func renderSettings(profile profile, servers map[string]any, rules []string, files map[string]entity.HarnessFile) error {
 	settings := make(map[string]any)
 	if len(rules) > 0 {
 		settings["instructions"] = rules
@@ -30,7 +31,7 @@ func renderSettings(profile profile, servers map[string]any, rules []string, fil
 	if err != nil {
 		return err
 	}
-	files[profile.settings] = data
+	files[profile.settings] = entity.HarnessFile{Content: data}
 	return nil
 }
 

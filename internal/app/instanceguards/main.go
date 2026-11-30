@@ -1,0 +1,59 @@
+package instanceguards
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/urfave/cli/v3"
+
+	"vaibe-os/cli/internal/adapters/repository"
+	native "vaibe-os/cli/internal/drivers/harness"
+	"vaibe-os/cli/internal/usecase/guards"
+)
+
+func Main(ctx context.Context, cmd *cli.Command) error {
+	format := cmd.String("format")
+	if cmd.NArg() != 0 || (format != "text" && format != "json") {
+		return cli.Exit("usage: vaibe instance guards [--format text|json]", 2)
+	}
+	start, err := os.Getwd()
+	if err != nil {
+		return cli.Exit(err, 2)
+	}
+
+	report := guards.Run(ctx, repository.Instances{}, repository.Guards{Renderer: native.Renderer{}}, start)
+	if format == "json" {
+		err = json.NewEncoder(cmd.Writer).Encode(report)
+	} else {
+		err = printReport(cmd.Writer, report)
+	}
+	if err != nil {
+		return cli.Exit(err, 2)
+	}
+	if code := report.ExitCode(); code != 0 {
+		return cli.Exit("", code)
+	}
+	return nil
+}
+
+func printReport(out io.Writer, report guards.Report) error {
+	if report.ChecksRun == 0 && len(report.Errors) == 0 {
+		_, err := fmt.Fprintln(out, "No guard definitions were found in the installed packages or .vaibe/instance/guards/. No checks ran.")
+		return err
+	}
+	for _, finding := range report.Findings {
+		if _, err := fmt.Fprintf(out, "%s %s %s: %s\n", finding.Severity, finding.Guard, finding.Path, finding.Message); err != nil {
+			return err
+		}
+	}
+	for _, problem := range report.Errors {
+		if _, err := fmt.Fprintf(out, "incomplete %s %s: %s\n", problem.Guard, problem.Path, problem.Message); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(out, "%d checks completed, %d findings, %d run errors\n", report.ChecksRun, len(report.Findings), len(report.Errors))
+	return err
+}

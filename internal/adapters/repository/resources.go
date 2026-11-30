@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"vaibe-os/cli/internal/entity"
+	"vaibe-os/cli/internal/usecase/packagesource"
 )
 
 type Resources struct{}
@@ -37,20 +39,9 @@ func (Resources) Load(root string) ([]entity.Resource, error) {
 	}
 	defer workspace.Close()
 	tree := workspace.FS()
-	packages := ".vaibe/packages"
-	entries, err := fs.ReadDir(tree, packages)
+	roots, err := activePackageRoots(tree, root)
 	if err != nil {
 		return nil, err
-	}
-	var roots []string
-	for _, entry := range entries {
-		if entry.IsDir() && packageName.MatchString(entry.Name()) {
-			if entry.Name() == "core" {
-				roots = append([]string{path.Join(packages, entry.Name())}, roots...)
-			} else {
-				roots = append(roots, path.Join(packages, entry.Name()))
-			}
-		}
 	}
 	roots = append(roots, ".vaibe/instance")
 	resolved := make(map[string]entity.Resource)
@@ -81,18 +72,61 @@ func (Resources) Load(root string) ([]entity.Resource, error) {
 	return result, nil
 }
 
-func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource) error {
-	var manifest struct {
-		Package map[string]struct{ Directory string }
+func activePackageRoots(tree fs.FS, root string) ([]string, error) {
+	packages := ".vaibe/packages"
+	_, dependencies, err := readInstance(root)
+	if err != nil {
+		return nil, err
 	}
-	if base != ".vaibe/instance" {
-		data, err := fs.ReadFile(tree, path.Join(base, "vaibe.yaml"))
+	pending := make(map[string]bool, len(dependencies))
+	for _, dependency := range dependencies {
+		source, err := packagesource.Parse(dependency, root, root)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("invalid dependency %q: %w", dependency, err)
 		}
-		if err := yaml.Unmarshal(data, &manifest); err != nil {
-			return err
+		pending[source.Dependency] = true
+	}
+	entries, err := fs.ReadDir(tree, packages)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var core string
+	var roots []string
+	for _, entry := range entries {
+		if entry.IsDir() && packageName.MatchString(entry.Name()) {
+			packagePath := path.Join(packages, entry.Name())
+			marker, err := readRegular(tree, path.Join(packagePath, sourceFile))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !pending[string(marker)] {
+				continue
+			}
+			delete(pending, string(marker))
+			if entry.Name() == "core" {
+				core = packagePath
+			} else {
+				roots = append(roots, packagePath)
+			}
 		}
+	}
+	if core != "" {
+		roots = append([]string{core}, roots...)
+	}
+	if len(pending) > 0 {
+		missing := slices.Sorted(maps.Keys(pending))
+		return roots, fmt.Errorf("missing installed dependencies: %s; run vaibe package install", strings.Join(missing, ", "))
+	}
+	return roots, nil
+}
+
+func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource) error {
+	directories, err := resourceDirectories(tree, base)
+	if err != nil {
+		return err
 	}
 	layer := entity.PackageRuleLayer
 	switch base {
@@ -102,14 +136,10 @@ func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource)
 		layer = entity.InstanceRuleLayer
 	}
 	for _, spec := range resourceKinds {
-		directory := spec.directory
-		if entry, ok := manifest.Package[directory]; ok && entry.Directory != "" {
-			directory = path.Clean(entry.Directory)
-			if !fs.ValidPath(directory) || directory == "." {
-				return fmt.Errorf("invalid %s directory %q", spec.kind, directory)
-			}
+		baseDirectory, err := resourcePath(base, spec.directory, directories)
+		if err != nil {
+			return err
 		}
-		baseDirectory := path.Join(base, directory)
 		entries, err := fs.ReadDir(tree, baseDirectory)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -132,6 +162,9 @@ func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource)
 			}
 			seen[resource.Name] = true
 			key := spec.kind + "/" + resource.Name
+			if spec.kind == "rule" && layer != entity.CoreRuleLayer && protectedCoreRule(resource.Name) {
+				return fmt.Errorf("rule %q is reserved for core", resource.Name)
+			}
 			if previous, ok := resolved[key]; ok && spec.kind == "rule" {
 				resource.OverriddenSources = append(previous.OverriddenSources, previous.Source)
 			}
@@ -142,9 +175,45 @@ func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource)
 	return nil
 }
 
-func loadResource(tree fs.FS, dir, kind, main string) (entity.Resource, error) {
+type packageDirectories map[string]struct{ Directory string }
+
+func resourceDirectories(tree fs.FS, base string) (packageDirectories, error) {
+	if base == ".vaibe/instance" {
+		return nil, nil
+	}
+	data, err := readRegular(tree, path.Join(base, "vaibe.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	var manifest struct{ Package packageDirectories }
+	if err := yaml.Unmarshal(data, &manifest); err != nil {
+		return nil, err
+	}
+	return manifest.Package, nil
+}
+
+func resourcePath(base, kind string, directories packageDirectories) (string, error) {
+	directory := kind
+	if entry := directories[kind]; entry.Directory != "" {
+		directory = path.Clean(entry.Directory)
+		if !fs.ValidPath(directory) || directory == "." {
+			return "", fmt.Errorf("invalid %s directory %q", kind, directory)
+		}
+	}
+	return path.Join(base, directory), nil
+}
+
+func protectedCoreRule(name string) bool {
+	switch name {
+	case "ontology", "manifesto", "guards", "interactive-patterns":
+		return true
+	}
+	return false
+}
+
+func readResourceDefinition(tree fs.FS, dir, kind, main string) (entity.Resource, error) {
 	resource := entity.Resource{Kind: kind, Name: path.Base(dir), Main: main, Files: make(map[string][]byte), RuleOrder: defaultRuleOrder}
-	data, err := fs.ReadFile(tree, path.Join(dir, "vaibe.yaml"))
+	data, err := readRegular(tree, path.Join(dir, "vaibe.yaml"))
 	if err == nil {
 		var manifest struct {
 			Schema  struct{ Kind string }
@@ -196,6 +265,14 @@ func loadResource(tree fs.FS, dir, kind, main string) (entity.Resource, error) {
 		return resource, errors.New("invalid resource name or main path")
 	}
 	resource.Source = path.Join(dir, resource.Main)
+	return resource, nil
+}
+
+func loadResource(tree fs.FS, dir, kind, main string) (entity.Resource, error) {
+	resource, err := readResourceDefinition(tree, dir, kind, main)
+	if err != nil {
+		return resource, err
+	}
 	if kind != "skill" {
 		data, err := fs.ReadFile(tree, resource.Source)
 		if err != nil {
@@ -204,6 +281,7 @@ func loadResource(tree fs.FS, dir, kind, main string) (entity.Resource, error) {
 		resource.Files[resource.Main] = data
 		return resource, nil
 	}
+	resource.ExecutableFiles = make(map[string]bool)
 	err = fs.WalkDir(tree, dir, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -212,11 +290,17 @@ func loadResource(tree fs.FS, dir, kind, main string) (entity.Resource, error) {
 		if relative == "vaibe.yaml" || !entry.Type().IsRegular() {
 			return nil
 		}
-		data, err := fs.ReadFile(tree, file)
-		if err == nil {
-			resource.Files[relative] = data
+		info, err := entry.Info()
+		if err != nil {
+			return err
 		}
-		return err
+		data, err := fs.ReadFile(tree, file)
+		if err != nil {
+			return err
+		}
+		resource.Files[relative] = data
+		resource.ExecutableFiles[relative] = info.Mode().Perm()&0o111 != 0
+		return nil
 	})
 	if err == nil {
 		if _, ok := resource.Files[resource.Main]; !ok {

@@ -13,8 +13,8 @@ import (
 
 type Renderer struct{}
 
-func (Renderer) Render(name string, config entity.Harness, resources []entity.Resource) (map[string][]byte, error) {
-	files := make(map[string][]byte)
+func (Renderer) Render(name string, config entity.Harness, resources []entity.Resource) (map[string]entity.HarnessFile, error) {
+	files := make(map[string]entity.HarnessFile)
 	profile := profiles[name]
 	ruleTargets := ruleLinkTargets(name, profile, config, resources)
 	servers := make(map[string]any)
@@ -35,7 +35,7 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 			native := nativeRulePath(profile, config, resource)
 			target := ruleTargets[resource.Source]
 			if native != target {
-				files[target] = body
+				files[target] = entity.HarnessFile{Content: body}
 			}
 			if !config.UseFull {
 				rule = ruleReference(resource, target)
@@ -61,7 +61,7 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 				}
 				rule = "---\n" + string(header) + "---\n\n" + rule
 			}
-			files[native] = []byte(rule)
+			files[native] = entity.HarnessFile{Content: []byte(rule)}
 			if profile.registerRules {
 				registeredRules = append(registeredRules, native)
 			}
@@ -80,7 +80,7 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 					source := path.Join(strings.TrimSuffix(resource.Source, "/"+resource.Main), filename)
 					content = rewriteRuleLinks(content, source, target, ruleTargets)
 				}
-				files[target] = content
+				files[target] = entity.HarnessFile{Content: content, Executable: resource.ExecutableFiles[filename]}
 			}
 			target := path.Join(profile.skills, resource.Name, "SKILL.md")
 			if _, exists := files[target]; exists {
@@ -90,7 +90,7 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 			if err != nil {
 				return nil, err
 			}
-			files[target] = skill
+			files[target] = entity.HarnessFile{Content: skill}
 		case "agent", "command":
 			target, content, err := renderPrompt(name, profile, resource, body)
 			if err != nil {
@@ -99,10 +99,10 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 			if _, exists := files[target]; exists {
 				return nil, fmt.Errorf("multiple resources generate %s", target)
 			}
-			files[target] = content
+			files[target] = entity.HarnessFile{Content: content}
 			if name == "codex" && resource.Kind == "command" {
 				policy := path.Join(path.Dir(target), "agents", "openai.yaml")
-				files[policy] = []byte("policy:\n  allow_implicit_invocation: false\n")
+				files[policy] = entity.HarnessFile{Content: []byte("policy:\n  allow_implicit_invocation: false\n")}
 			}
 		case "mcp":
 			server, err := mcpConfig(name, body)
@@ -113,7 +113,7 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 		}
 	}
 	if sharedRules.Len() > 0 {
-		files[profile.context] = []byte("# vAIbe-OS rules\n\n" + sharedRules.String())
+		files[profile.context] = entity.HarnessFile{Content: []byte("# vAIbe-OS rules\n\n" + sharedRules.String())}
 	}
 	if err := renderSettings(profile, servers, registeredRules, files); err != nil {
 		return nil, err

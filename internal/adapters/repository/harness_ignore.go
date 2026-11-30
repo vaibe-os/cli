@@ -19,7 +19,7 @@ var gitignoreEscape = strings.NewReplacer(
 
 func harnessIgnore(existing string, generated map[string]string) (string, error) {
 	var result strings.Builder
-	var inside, seen bool
+	var inside, seen, ignoresAgents bool
 	for line := range strings.SplitAfterSeq(existing, "\n") {
 		switch strings.TrimRight(line, "\r\n") {
 		case harnessIgnoreStart:
@@ -35,21 +35,33 @@ func harnessIgnore(existing string, generated map[string]string) (string, error)
 		default:
 			if !inside {
 				result.WriteString(line)
+				if strings.TrimRight(line, "\r\n") == "/AGENTS.md" {
+					ignoresAgents = true
+				}
 			}
 		}
 	}
 	if inside {
 		return "", errors.New("unterminated vaibe harness block in .gitignore")
 	}
-	if len(generated) == 0 {
+	if len(generated) == 0 && ignoresAgents {
 		return result.String(), nil
 	}
 	if result.Len() > 0 && !strings.HasSuffix(result.String(), "\n") {
 		result.WriteByte('\n')
 	}
+	if !ignoresAgents {
+		fmt.Fprintln(&result, "/AGENTS.md")
+	}
+	if len(generated) == 0 {
+		return result.String(), nil
+	}
 	fmt.Fprintln(&result, harnessIgnoreStart)
 	fmt.Fprintln(&result, "/"+harnessIndex)
 	for _, filename := range slices.Sorted(maps.Keys(generated)) {
+		if filename == "AGENTS.md" {
+			continue
+		}
 		if strings.ContainsAny(filename, "\r\n") {
 			return "", fmt.Errorf("cannot write a .gitignore entry for %q", filename)
 		}

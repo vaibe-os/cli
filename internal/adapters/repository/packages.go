@@ -12,6 +12,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"vaibe-os/cli/internal/entity"
+	"vaibe-os/cli/internal/usecase/packagesource"
 )
 
 const sourceFile = ".vaibe-package-source"
@@ -25,13 +26,17 @@ type Packages struct {
 	}
 }
 
-func (packages Packages) Ensure(ctx context.Context, root string, source entity.PackageSource, legacyCore bool) error {
+func (packages Packages) Ensure(ctx context.Context, root string, source entity.PackageSource, legacyCore bool, active map[string]bool, replacing string, save func() error) error {
+	if save == nil {
+		save = func() error { return nil }
+	}
 	cache := filepath.Join(root, ".vaibe", "packages")
 	entries, err := os.ReadDir(cache)
 	if err != nil {
 		return err
 	}
 	var installed string
+	var replacementName string
 	var adoptLegacyCore bool
 	for _, entry := range entries {
 		if !entry.IsDir() || !packageName.MatchString(entry.Name()) {
@@ -52,6 +57,9 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 		if err != nil {
 			return err
 		}
+		if replacing != "" && string(record) == replacing {
+			replacementName = entry.Name()
+		}
 		if string(record) == source.Dependency {
 			if name, err := readPackageName(path); err == nil && name == entry.Name() {
 				installed = entry.Name()
@@ -70,7 +78,7 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 			if adoptLegacyCore {
 				return recordSource(filepath.Join(cache, installed), source.Dependency)
 			}
-			return nil
+			return save()
 		}
 	}
 
@@ -87,13 +95,23 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 	if err != nil {
 		return err
 	}
-	if installed != "" && name != installed {
-		return fmt.Errorf("package name changed from %q to %q", installed, name)
+	expected := installed
+	if expected == "" {
+		expected = replacementName
+	}
+	if expected != "" && name != expected {
+		return fmt.Errorf("package name changed from %q to %q", expected, name)
 	}
 	destination := filepath.Join(cache, name)
 	if installed == "" {
 		if _, err := os.Lstat(destination); err == nil {
-			return fmt.Errorf("package %q is already installed from another source", name)
+			record, readErr := os.ReadFile(filepath.Join(destination, sourceFile))
+			cached, parseErr := packagesource.Parse(string(record), root, root)
+			if readErr != nil || parseErr != nil || cached.Location != source.Location ||
+				(active[cached.Dependency] && cached.Dependency != replacing) {
+				return fmt.Errorf("package %q is already installed from another source or active revision", name)
+			}
+			installed = name
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -102,7 +120,13 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 		return err
 	}
 	if installed == "" {
-		return os.Rename(path, destination)
+		if err := os.Rename(path, destination); err != nil {
+			return err
+		}
+		if err := save(); err != nil {
+			return errors.Join(err, os.RemoveAll(destination))
+		}
+		return nil
 	}
 
 	backup, err := os.MkdirTemp(cache, ".backup-*")
@@ -114,6 +138,15 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 		return errors.Join(err, os.Remove(backup))
 	}
 	if err := os.Rename(path, destination); err != nil {
+		if restoreErr := os.Rename(previous, destination); restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("restore package from %s: %w", previous, restoreErr))
+		}
+		return errors.Join(err, os.Remove(backup))
+	}
+	if err := save(); err != nil {
+		if moveErr := os.Rename(destination, path); moveErr != nil {
+			return errors.Join(err, fmt.Errorf("move replacement aside to restore package from %s: %w", previous, moveErr))
+		}
 		if restoreErr := os.Rename(previous, destination); restoreErr != nil {
 			return errors.Join(err, fmt.Errorf("restore package from %s: %w", previous, restoreErr))
 		}

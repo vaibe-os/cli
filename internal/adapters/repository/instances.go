@@ -23,7 +23,7 @@ func (repository Instances) Create(target string) (packages string, err error) {
 		}
 	}()
 
-	for _, directory := range []string{"skills", "rules", "agents", "mcps", "commands"} {
+	for _, directory := range []string{"skills", "rules", "agents", "mcps", "commands", "guards"} {
 		keep := filepath.Join(target, ".vaibe", "instance", directory, ".gitkeep")
 		if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {
 			return "", err
@@ -60,7 +60,7 @@ func (Instances) Save(target string, instance entity.Instance) error {
 	if err := recordSource(filepath.Join(target, ".vaibe", "packages", "core"), instance.Dependencies[0]); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(target, ".gitignore"), []byte("/.vaibe/packages/\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(target, ".gitignore"), []byte("/.vaibe/packages/\n/AGENTS.md\n"), 0o644); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(target, "vaibe.yaml"), data, 0o644)

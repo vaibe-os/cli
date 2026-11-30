@@ -13,6 +13,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"vaibe-os/cli/internal/entity"
 )
 
 type HarnessFiles struct{}
@@ -22,7 +23,7 @@ const (
 	legacyHarnessIndex = ".vaibe/harness-files.json"
 )
 
-func (HarnessFiles) Apply(root string, files map[string][]byte) error {
+func (HarnessFiles) Apply(root string, files map[string]entity.HarnessFile) error {
 	workspace, err := os.OpenRoot(root)
 	if err != nil {
 		return err
@@ -65,7 +66,8 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		content, desired := files[filename]
+		file, desired := files[filename]
+		content := file.Content
 		old, owned := previous[filename]
 		if filename == kiloSettings && (desired || (exists && owned)) {
 			merged, err := mergeKiloSettings(workspace, current, content, previous)
@@ -73,7 +75,7 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 				return fmt.Errorf("%s: %w", filename, err)
 			}
 			if desired {
-				files[kiloSnapshot] = merged.snapshot
+				files[kiloSnapshot] = entity.HarnessFile{Content: merged.snapshot}
 			}
 			if merged.content == nil {
 				if exists {
@@ -81,7 +83,7 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 				}
 			} else {
 				if !bytes.Equal(current, merged.content) {
-					files[filename] = merged.content
+					files[filename] = entity.HarnessFile{Content: merged.content}
 					write = append(write, filename)
 				}
 				if desired {
@@ -100,6 +102,13 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 		if exists && digest(current) == hash {
 			if owned {
 				next[filename] = hash
+				info, err := workspace.Stat(filename)
+				if err != nil {
+					return err
+				}
+				if (info.Mode().Perm()&0o111 != 0) != file.Executable {
+					write = append(write, filename)
+				}
 			}
 			continue
 		}
@@ -132,7 +141,7 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 		if err != nil {
 			return err
 		}
-		if err := writeNative(workspace, harnessIndex, append(data, '\n')); err != nil {
+		if err := writeNative(workspace, harnessIndex, entity.HarnessFile{Content: append(data, '\n')}); err != nil {
 			return err
 		}
 	} else if err := workspace.Remove(harnessIndex); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -144,7 +153,7 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 		}
 	}
 	if newIgnore != string(oldIgnore) {
-		return writeNative(workspace, ".gitignore", []byte(newIgnore))
+		return writeNative(workspace, ".gitignore", entity.HarnessFile{Content: []byte(newIgnore)})
 	}
 	return nil
 }
@@ -188,7 +197,7 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func writeNative(workspace *os.Root, filename string, data []byte) error {
+func writeNative(workspace *os.Root, filename string, file entity.HarnessFile) error {
 	if err := workspace.MkdirAll(path.Dir(filename), 0o755); err != nil {
 		return err
 	}
@@ -198,8 +207,12 @@ func writeNative(workspace *os.Root, filename string, data []byte) error {
 	}
 	name := path.Base(temp.Name())
 	defer workspace.Remove(name)
-	_, writeErr := temp.Write(data)
-	if err := errors.Join(writeErr, temp.Chmod(0o644), temp.Close()); err != nil {
+	mode := fs.FileMode(0o644)
+	if file.Executable {
+		mode = 0o755
+	}
+	_, writeErr := temp.Write(file.Content)
+	if err := errors.Join(writeErr, temp.Chmod(mode), temp.Close()); err != nil {
 		return err
 	}
 	return workspace.Rename(name, filename)

@@ -14,6 +14,11 @@ const (
 	InstanceRuleLayer
 )
 
+type HarnessFile struct {
+	Content    []byte
+	Executable bool
+}
+
 type Resource struct {
 	Kind              string
 	Name              string
@@ -21,6 +26,7 @@ type Resource struct {
 	Source            string
 	OverriddenSources []string
 	Files             map[string][]byte
+	ExecutableFiles   map[string]bool
 	Main              string
 	RuleLayer         RuleLayer
 	RuleOrder         int

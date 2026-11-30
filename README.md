@@ -43,10 +43,28 @@ refreshes installed packages that track a Git branch, including the default
 branch when the Git source has no revision. Packages pinned to tags keep their
 installed copy.
 With a source, it installs the package and adds the dependency to the manifest.
+To switch revisions, install the same source with the new tag or branch. The
+manifest entry is updated in place.
 Both forms regenerate native files if the instance has any enabled harnesses.
 The package's own `vaibe.yaml` supplies its name under `.vaibe/packages/`.
 Relative sources in the manifest are resolved from the instance root. When
 adding a package, the path you enter is relative to your current directory.
+
+## Check an instance
+
+```sh
+vaibe instance guards
+vaibe instance guards --format json
+```
+
+The command runs declarative checks from the active packages and
+`.vaibe/instance/guards/` without modifying the workspace. Core checks resource
+entrypoints, skill frontmatter, links, harness drift, and tracked paths. It
+reports changes to knowledge, source freshness, and glossary coverage as
+warnings. The project-manager package checks projects and tasks. Exit code `0` means
+the run completed without errors, `1` means a guard found an error-level
+violation, and `2` means a check could not run or a definition was invalid.
+Warning-level findings alone use exit code `0`.
 
 ## Configure harnesses
 
@@ -78,9 +96,11 @@ harnesses:
 ```
 
 Run `install` after changing the manifest or canonical resources. It reads
-`core` first, the other installed packages in alphabetical order, then
+`core` first, the other declared and installed packages in alphabetical order, then
 `.vaibe/instance/`. Later resources override earlier resources of the same kind
-and name. Only enabled harnesses produce files.
+and name. The core `ontology`, `manifesto`, `guards`, and
+`interactive-patterns` rules are reserved for core. Only enabled harnesses
+produce files.
 
 Rules are emitted in layer order: `core` (0), other packages (1), then the
 instance (2). Set `rule.order` in a rule's `vaibe.yaml` to place it within
