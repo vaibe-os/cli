@@ -111,7 +111,11 @@ func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource)
 				return fmt.Errorf("duplicate %s %q", spec.kind, resource.Name)
 			}
 			seen[resource.Name] = true
-			resolved[spec.kind+"/"+resource.Name] = resource
+			key := spec.kind + "/" + resource.Name
+			if previous, ok := resolved[key]; ok && spec.kind == "rule" {
+				resource.OverriddenSources = append(previous.OverriddenSources, previous.Source)
+			}
+			resolved[key] = resource
 		}
 	}
 	return nil

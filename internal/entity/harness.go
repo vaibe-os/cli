@@ -7,10 +7,11 @@ type Harness struct {
 }
 
 type Resource struct {
-	Kind    string
-	Name    string
-	Summary string
-	Source  string
-	Files   map[string][]byte
-	Main    string
+	Kind              string
+	Name              string
+	Summary           string
+	Source            string
+	OverriddenSources []string
+	Files             map[string][]byte
+	Main              string
 }

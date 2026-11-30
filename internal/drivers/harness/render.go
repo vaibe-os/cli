@@ -9,7 +9,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"vaibe-os/cli/internal/entity"
-	"vaibe-os/cli/internal/usecase/harness"
 )
 
 type Renderer struct{}
@@ -17,6 +16,7 @@ type Renderer struct{}
 func (Renderer) Render(name string, config entity.Harness, resources []entity.Resource) (map[string][]byte, error) {
 	files := make(map[string][]byte)
 	profile := profiles[name]
+	ruleTargets := ruleLinkTargets(name, profile, config, resources)
 	servers := make(map[string]any)
 	var sharedRules strings.Builder
 	var registeredRules []string
@@ -32,19 +32,21 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 		switch resource.Kind {
 		case "rule":
 			rule := string(body)
-			if !config.UseFull {
-				target := path.Join(harness.VariantDirectory, name, "rules", resource.Name+".md")
+			native := nativeRulePath(profile, config, resource.Name)
+			target := ruleTargets[resource.Source]
+			if native != target {
 				files[target] = body
+			}
+			if !config.UseFull {
 				rule = ruleReference(resource, target)
 			}
-			if !config.UseRules || profile.ruleExtension == "" {
+			if native == "" {
 				sharedRules.WriteString(rule)
 				if config.UseFull {
 					sharedRules.WriteString("\n\n")
 				}
 				continue
 			}
-			target := path.Join(profile.directory, "rules", resource.Name+profile.ruleExtension)
 			if name == "cursor" {
 				description := resource.Summary
 				if config.UseFull {
@@ -59,29 +61,32 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 				}
 				rule = "---\n" + string(header) + "---\n\n" + rule
 			}
-			files[target] = []byte(rule)
+			files[native] = []byte(rule)
 			if profile.registerRules {
-				registeredRules = append(registeredRules, target)
+				registeredRules = append(registeredRules, native)
 			}
 		case "skill":
 			for filename, content := range resource.Files {
 				if filename == resource.Main {
 					continue
 				}
+				target := path.Join(profile.skills, resource.Name, filename)
 				if strings.EqualFold(path.Ext(filename), ".md") {
 					var err error
 					content, err = renderConditions(content, name)
 					if err != nil {
 						return nil, fmt.Errorf("skill %q, %s: %w", resource.Name, filename, err)
 					}
+					source := path.Join(strings.TrimSuffix(resource.Source, "/"+resource.Main), filename)
+					content = rewriteRuleLinks(content, source, target, ruleTargets)
 				}
-				files[path.Join(profile.skills, resource.Name, filename)] = content
+				files[target] = content
 			}
 			target := path.Join(profile.skills, resource.Name, "SKILL.md")
 			if _, exists := files[target]; exists {
 				return nil, fmt.Errorf("skill %q has conflicting SKILL.md", resource.Name)
 			}
-			skill, err := markdown(resource, body)
+			skill, err := markdown(resource, rewriteRuleLinks(body, resource.Source, target, ruleTargets))
 			if err != nil {
 				return nil, err
 			}

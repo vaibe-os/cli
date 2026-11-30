@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -44,6 +45,9 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 		return err
 	}
 	next := make(map[string]string)
+	if content, ok := files[kiloSettings]; ok {
+		files[kiloSnapshot] = content
+	}
 	paths := make(map[string]bool)
 	for filename := range previous {
 		paths[filename] = true
@@ -63,6 +67,29 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 		}
 		content, desired := files[filename]
 		old, owned := previous[filename]
+		if filename == kiloSettings && (desired || (exists && owned)) {
+			merged, err := mergeKiloSettings(workspace, current, content, previous)
+			if err != nil {
+				return fmt.Errorf("%s: %w", filename, err)
+			}
+			if desired {
+				files[kiloSnapshot] = merged.snapshot
+			}
+			if merged.content == nil {
+				if exists {
+					remove = append(remove, filename)
+				}
+			} else {
+				if !bytes.Equal(current, merged.content) {
+					files[filename] = merged.content
+					write = append(write, filename)
+				}
+				if desired {
+					next[filename] = digest(merged.content)
+				}
+			}
+			continue
+		}
 		if !desired {
 			if exists && digest(current) == old {
 				remove = append(remove, filename)

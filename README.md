@@ -123,7 +123,9 @@ The installer adds the generated files
 and its local index at `.vaibe/var/harness-files.json` to the instance's
 `.gitignore`. Commit the canonical
 resources, `vaibe.yaml`, and `.gitignore` so others can regenerate the files.
-Installation stops on a conflicting hand-written or edited file.
+Kilo's `.kilo/kilo.json` is merged with existing settings. vAIbe updates its
+rule references and managed MCP entries while preserving other settings.
+Installation stops on a conflicting MCP entry or edited generated file.
 
 ### Harness-specific Markdown
 
@@ -144,3 +146,5 @@ This instruction applies in other harnesses.
 
 Conditions apply to rules, skills and their Markdown assets, agents, and
 commands. The generator strips the directive comments from rendered content.
+Markdown links from skills to canonical rule entry files are rewritten to
+relative links to the rule rendered for that harness.
