@@ -89,11 +89,34 @@ Resources live in named subdirectories under `rules/`, `skills/`, `agents/`,
 Rules use the shared `AGENTS.md` by default. Set `options.use_rules: true`
 for Cursor to generate `.cursor/rules/*.mdc`, or for Kilo to generate
 `.kilo/rules/*.md` and register them in `.kilo/kilo.json`.
-By default, rules include a summary and a reference to the canonical file.
-Set `options.use_full: true` to include the full rule text. If both harnesses
-use the shared `AGENTS.md`, full text is used when either requests it.
+By default, rules include a summary and a reference to the rendered rule in
+`.vaibe/var/harnesses/<harness>/rules/`. Set `options.use_full: true` to
+include the rendered rule text directly. When two harnesses need different
+content in the shared `AGENTS.md`, it points each harness to its own
+`AGENTS.md` under `.vaibe/var/harnesses/`.
 Skills, agents, commands, and MCP configuration go into the native
 `.cursor/` and `.kilo/` locations. The installer adds the generated files
-and its local index to the instance's `.gitignore`. Commit the canonical
+and its local index at `.vaibe/var/harness-files.json` to the instance's
+`.gitignore`. Commit the canonical
 resources, `vaibe.yaml`, and `.gitignore` so others can regenerate the files.
 Installation stops on a conflicting hand-written or edited file.
+
+### Harness-specific Markdown
+
+Use standalone HTML comments to include Markdown only for a particular harness.
+Text outside conditional blocks is included for every harness. Blocks can be
+nested, and `ELSE` is optional. Comments inside fenced code blocks remain
+literal examples.
+
+```markdown
+This instruction applies everywhere.
+
+<!-- IF harness == cursor -->
+This instruction applies in Cursor.
+<!-- ELSE -->
+This instruction applies in other harnesses.
+<!-- ENDIF -->
+```
+
+Conditions apply to rules, skills and their Markdown assets, agents, and
+commands. The generator strips the directive comments from rendered content.

@@ -10,6 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"vaibe-os/cli/internal/entity"
+	"vaibe-os/cli/internal/usecase/harness"
 )
 
 type Renderer struct{}
@@ -22,11 +23,20 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 	var kiloRules []string
 	for _, resource := range resources {
 		body := resource.Files[resource.Main]
+		if resource.Kind != "mcp" {
+			var err error
+			body, err = renderConditions(body, name)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", resource.Source, err)
+			}
+		}
 		switch resource.Kind {
 		case "rule":
-			rule := ruleReference(resource)
-			if config.UseFull {
-				rule = string(body)
+			rule := string(body)
+			if !config.UseFull {
+				target := path.Join(harness.VariantDirectory, name, "rules", resource.Name+".md")
+				files[target] = body
+				rule = ruleReference(resource, target)
 			}
 			switch {
 			case !config.UseRules:
@@ -56,6 +66,13 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 			for filename, content := range resource.Files {
 				if filename == resource.Main {
 					continue
+				}
+				if strings.EqualFold(path.Ext(filename), ".md") {
+					var err error
+					content, err = renderConditions(content, name)
+					if err != nil {
+						return nil, fmt.Errorf("skill %q, %s: %w", resource.Name, filename, err)
+					}
 				}
 				files[path.Join(directory, "skills", resource.Name, filename)] = content
 			}
@@ -106,12 +123,12 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 	return files, nil
 }
 
-func ruleReference(resource entity.Resource) string {
+func ruleReference(resource entity.Resource, target string) string {
 	summary := ""
 	if resource.Summary != "" {
 		summary = resource.Summary + "\n\n"
 	}
-	return fmt.Sprintf("## %s\n\n%sRead and follow the instructions in %q.\n\n", resource.Name, summary, resource.Source)
+	return fmt.Sprintf("## %s\n\n%sRead and follow the instructions in %q.\n\n", resource.Name, summary, target)
 }
 
 func markdown(resource entity.Resource, body []byte) ([]byte, error) {

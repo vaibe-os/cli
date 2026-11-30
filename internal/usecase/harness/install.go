@@ -1,12 +1,17 @@
 package harness
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
+	"strings"
 
 	"vaibe-os/cli/internal/entity"
 )
+
+const VariantDirectory = ".vaibe/var/harnesses"
 
 type Resources interface {
 	Load(root string) ([]entity.Resource, error)
@@ -40,7 +45,6 @@ func Install(repository Repository, resources Resources, renderer Renderer, outp
 		return err
 	}
 	var enabled []string
-	var sharedFull bool
 	for _, name := range slices.Sorted(maps.Keys(configured)) {
 		config := configured[name]
 		if config.Enabled {
@@ -48,7 +52,6 @@ func Install(repository Repository, resources Resources, renderer Renderer, outp
 				return fmt.Errorf("unsupported harness %q", name)
 			}
 			enabled = append(enabled, name)
-			sharedFull = sharedFull || (!config.UseRules && config.UseFull)
 		}
 	}
 	var canonical []entity.Resource
@@ -59,16 +62,46 @@ func Install(repository Repository, resources Resources, renderer Renderer, outp
 		}
 	}
 	files := make(map[string][]byte)
+	shared := make(map[string][]byte)
 	for _, name := range enabled {
-		config := configured[name]
-		if !config.UseRules {
-			config.UseFull = sharedFull
-		}
-		native, err := renderer.Render(name, config, canonical)
+		native, err := renderer.Render(name, configured[name], canonical)
 		if err != nil {
 			return fmt.Errorf("render %s: %w", name, err)
 		}
+		if rules, ok := native["AGENTS.md"]; ok {
+			shared[name] = rules
+			delete(native, "AGENTS.md")
+		}
 		maps.Copy(files, native)
 	}
+	addSharedRules(files, shared)
 	return output.Apply(root, files)
+}
+
+func addSharedRules(files, shared map[string][]byte) {
+	names := slices.Sorted(maps.Keys(shared))
+	if len(names) == 0 {
+		return
+	}
+	first := shared[names[0]]
+	allIdentical := true
+	for _, name := range names[1:] {
+		if !bytes.Equal(first, shared[name]) {
+			allIdentical = false
+			break
+		}
+	}
+	if allIdentical {
+		files["AGENTS.md"] = first
+		return
+	}
+
+	var index strings.Builder
+	index.WriteString("# vAIbe-OS rules\n\nRead and follow the instructions for your current harness.\n\n")
+	for _, name := range names {
+		target := path.Join(VariantDirectory, name, "AGENTS.md")
+		files[target] = shared[name]
+		fmt.Fprintf(&index, "- %s: %q\n", name, target)
+	}
+	files["AGENTS.md"] = []byte(index.String())
 }

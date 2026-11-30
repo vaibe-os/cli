@@ -16,7 +16,10 @@ import (
 
 type HarnessFiles struct{}
 
-const harnessIndex = ".vaibe/harness-files.json"
+const (
+	harnessIndex       = ".vaibe/var/harness-files.json"
+	legacyHarnessIndex = ".vaibe/harness-files.json"
+)
 
 func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 	workspace, err := os.OpenRoot(root)
@@ -25,7 +28,14 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 	}
 	defer workspace.Close()
 	previous := make(map[string]string)
+	legacy, legacyErr := readNative(workspace, legacyHarnessIndex)
+	if legacyErr != nil && !errors.Is(legacyErr, fs.ErrNotExist) {
+		return legacyErr
+	}
 	data, err := readNative(workspace, harnessIndex)
+	if errors.Is(err, fs.ErrNotExist) && legacyErr == nil {
+		data, err = legacy, nil
+	}
 	if err == nil {
 		if err := json.Unmarshal(data, &previous); err != nil {
 			return fmt.Errorf("read generated file index: %w", err)
@@ -101,6 +111,11 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 	} else if err := workspace.Remove(harnessIndex); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	if legacyErr == nil {
+		if err := workspace.Remove(legacyHarnessIndex); err != nil {
+			return err
+		}
+	}
 	if newIgnore != string(oldIgnore) {
 		return writeNative(workspace, ".gitignore", []byte(newIgnore))
 	}
@@ -109,7 +124,8 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 
 func nativePath(filename string) bool {
 	return fs.ValidPath(filename) && (filename == "AGENTS.md" ||
-		strings.HasPrefix(filename, ".cursor/") || strings.HasPrefix(filename, ".kilo/"))
+		strings.HasPrefix(filename, ".cursor/") || strings.HasPrefix(filename, ".kilo/") ||
+		strings.HasPrefix(filename, ".vaibe/var/harnesses/"))
 }
 
 func readNative(workspace *os.Root, filename string) ([]byte, error) {
