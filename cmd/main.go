@@ -17,6 +17,9 @@ func main() {
 	app := &cli.Command{
 		Name:  "vaibe",
 		Usage: "Command-line interface for vAIbe OS",
+		Commands: []*cli.Command{
+			newInstanceCommand(),
+		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			if cmd.Args().Present() {
 				return fmt.Errorf("unknown command %q", cmd.Args().First())
