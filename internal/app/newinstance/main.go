@@ -14,7 +14,7 @@ import (
 
 func Main(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 1 || strings.TrimSpace(cmd.Args().First()) == "" {
-		return errors.New("usage: vaibe new [options] <folder>")
+		return errors.New("usage: vaibe instance new [options] <folder>")
 	}
 	return instance.Create(ctx, repository.Instances{}, packageinstall.Installer{}, cmd.Args().First(), cmd.String("name"), cmd.String("core"))
 }

@@ -30,7 +30,7 @@ func (Installer) Install(ctx context.Context, source entity.PackageSource, desti
 			return err
 		}
 		if relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return errors.New("instance folder must be outside the local core package")
+			return errors.New("instance folder must be outside the local package")
 		}
 		return os.CopyFS(destination, packageFS{os.DirFS(root)})
 	}

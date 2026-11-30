@@ -57,6 +57,9 @@ func (Instances) Save(target string, instance entity.Instance) error {
 	if err != nil {
 		return err
 	}
+	if err := recordSource(filepath.Join(target, ".vaibe", "packages", "core"), instance.Dependencies[0]); err != nil {
+		return err
+	}
 	if err := os.WriteFile(filepath.Join(target, ".gitignore"), []byte("/.vaibe/packages/\n"), 0o644); err != nil {
 		return err
 	}

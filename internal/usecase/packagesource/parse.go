@@ -1,4 +1,4 @@
-package instance
+package packagesource
 
 import (
 	"errors"
@@ -8,15 +8,15 @@ import (
 	"vaibe-os/cli/internal/entity"
 )
 
-func parseCoreSource(dependency, target string) (entity.PackageSource, error) {
+func Parse(dependency, base, target string) (entity.PackageSource, error) {
 	if strings.TrimSpace(dependency) == "" {
-		return entity.PackageSource{}, errors.New("core package source is required")
+		return entity.PackageSource{}, errors.New("package source is required")
 	}
 	source := entity.PackageSource{Dependency: dependency, Location: dependency}
 	if at := strings.LastIndexByte(dependency, '@'); at >= 0 && !isGitUserSeparator(dependency, at) {
 		source.Location, source.Revision = dependency[:at], dependency[at+1:]
 		if source.Location == "" || source.Revision == "" {
-			return entity.PackageSource{}, errors.New("expected a core package source and revision")
+			return entity.PackageSource{}, errors.New("expected a package source and revision")
 		}
 	}
 
@@ -29,9 +29,9 @@ func parseCoreSource(dependency, target string) (entity.PackageSource, error) {
 	default:
 		source.Local = true
 		isRelative := !filepath.IsAbs(source.Location)
-		absolute, err := filepath.Abs(source.Location)
-		if err != nil {
-			return entity.PackageSource{}, err
+		absolute := source.Location
+		if isRelative {
+			absolute = filepath.Join(base, absolute)
 		}
 		source.Location = absolute
 		if isRelative {
@@ -40,6 +40,9 @@ func parseCoreSource(dependency, target string) (entity.PackageSource, error) {
 				return entity.PackageSource{}, err
 			}
 			source.Dependency = filepath.ToSlash(relative)
+			if source.Dependency != "." && source.Dependency != ".." && !strings.HasPrefix(source.Dependency, "../") {
+				source.Dependency = "./" + source.Dependency
+			}
 			if source.Revision != "" {
 				source.Dependency += "@" + source.Revision
 			}

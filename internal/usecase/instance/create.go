@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"vaibe-os/cli/internal/entity"
+	"vaibe-os/cli/internal/usecase/packagesource"
 )
 
 type Repository interface {
@@ -27,7 +29,11 @@ func Create(ctx context.Context, repository Repository, installer PackageInstall
 	if name == "" {
 		name = filepath.Base(target)
 	}
-	source, err := parseCoreSource(dependency, target)
+	base, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	source, err := packagesource.Parse(dependency, base, target)
 	if err != nil {
 		return err
 	}
