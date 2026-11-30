@@ -82,5 +82,13 @@ func Install(_ context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return harness.Install(repository.Instances{}, repository.Resources{}, native.Renderer{}, repository.HarnessFiles{}, start)
+	return installFiles(start, false)
+}
+
+func InstallIfEnabled(start string) error {
+	return installFiles(start, true)
+}
+
+func installFiles(start string, enabledOnly bool) error {
+	return harness.Install(repository.Instances{}, repository.Resources{}, native.Renderer{}, repository.HarnessFiles{}, start, enabledOnly)
 }

@@ -8,7 +8,7 @@ import (
 )
 
 func Available() []string {
-	return []string{"cursor", "kilo"}
+	return []string{"claude", "codex", "cursor", "kilo", "kimi", "kodik", "opencode", "qwen"}
 }
 
 type Repository interface {

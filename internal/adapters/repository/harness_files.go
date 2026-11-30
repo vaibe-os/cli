@@ -123,9 +123,22 @@ func (HarnessFiles) Apply(root string, files map[string][]byte) error {
 }
 
 func nativePath(filename string) bool {
-	return fs.ValidPath(filename) && (filename == "AGENTS.md" ||
-		strings.HasPrefix(filename, ".cursor/") || strings.HasPrefix(filename, ".kilo/") ||
-		strings.HasPrefix(filename, ".vaibe/var/harnesses/"))
+	if !fs.ValidPath(filename) {
+		return false
+	}
+	switch filename {
+	case "AGENTS.md", "CLAUDE.md", "QWEN.md", ".mcp.json":
+		return true
+	}
+	for _, prefix := range []string{
+		".agents/skills/", ".claude/", ".codex/", ".cursor/", ".kilo/",
+		".kimi-code/", ".kodik/", ".opencode/", ".qwen/", ".vaibe/var/harnesses/",
+	} {
+		if strings.HasPrefix(filename, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func readNative(workspace *os.Root, filename string) ([]byte, error) {

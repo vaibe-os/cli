@@ -25,7 +25,7 @@ type Output interface {
 	Apply(root string, files map[string][]byte) error
 }
 
-func Install(repository Repository, resources Resources, renderer Renderer, output Output, start string) (err error) {
+func Install(repository Repository, resources Resources, renderer Renderer, output Output, start string, enabledOnly bool) (err error) {
 	root, err := repository.Find(start)
 	if err != nil {
 		return err
@@ -53,6 +53,9 @@ func Install(repository Repository, resources Resources, renderer Renderer, outp
 			}
 			enabled = append(enabled, name)
 		}
+	}
+	if enabledOnly && len(enabled) == 0 {
+		return nil
 	}
 	var canonical []entity.Resource
 	if len(enabled) > 0 {

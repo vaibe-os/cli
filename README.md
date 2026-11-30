@@ -43,6 +43,7 @@ refreshes installed packages that track a Git branch, including the default
 branch when the Git source has no revision. Packages pinned to tags keep their
 installed copy.
 With a source, it installs the package and adds the dependency to the manifest.
+Both forms regenerate native files if the instance has any enabled harnesses.
 The package's own `vaibe.yaml` supplies its name under `.vaibe/packages/`.
 Relative sources in the manifest are resolved from the instance root. When
 adding a package, the path you enter is relative to your current directory.
@@ -57,7 +58,8 @@ vaibe harness install
 vaibe harness del cursor
 ```
 
-`available` lists the supported harnesses, Cursor and Kilo. The other commands
+`available` lists Claude Code, Codex, Cursor, Kilo, Kimi Code, Kodik, OpenCode,
+and Qwen Code. The other commands
 operate on the current instance. `add` enables a harness and preserves its
 options. Set `enabled: false` in `vaibe.yaml` to pause it. `del` removes its
 configuration.
@@ -86,16 +88,38 @@ Resources live in named subdirectories under `rules/`, `skills/`, `agents/`,
 `name`, `summary`, and `<kind>.main`. An MCP file describes one server with
 `command`, optional `args` and `env`, or with `url` and optional `headers`.
 
-Rules use the shared `AGENTS.md` by default. Set `options.use_rules: true`
-for Cursor to generate `.cursor/rules/*.mdc`, or for Kilo to generate
-`.kilo/rules/*.md` and register them in `.kilo/kilo.json`.
+The harness determines where rules and other resources are written:
+
+| Harness | Default instructions | With `use_rules: true` | MCP |
+| --- | --- | --- | --- |
+| Claude Code (`claude`) | `CLAUDE.md` | `.claude/rules/*.md` | `.mcp.json` |
+| Codex (`codex`) | `AGENTS.md` | `AGENTS.md` | `.codex/config.toml` |
+| Cursor (`cursor`) | `AGENTS.md` | `.cursor/rules/*.mdc` | `.cursor/mcp.json` |
+| Kilo (`kilo`) | `AGENTS.md` | `.kilo/rules/*.md` | `.kilo/kilo.json` |
+| Kimi Code (`kimi`) | `.kimi-code/AGENTS.md` | `.kimi-code/AGENTS.md` | `.kimi-code/mcp.json` |
+| Kodik (`kodik`) | `AGENTS.md` | `.kodik/rules/*.md` | `.vaibe/var/harnesses/kodik/mcp.json` (import into the Kodik profile) |
+| OpenCode (`opencode`) | `AGENTS.md` | `.opencode/rules/*.md` | `.opencode/opencode.json` |
+| Qwen Code (`qwen`) | `QWEN.md` | `.qwen/rules/*.md` | `.qwen/settings.json` |
+
+Kilo and OpenCode register their rule files under `instructions` in the same
+configuration as their MCP servers. Codex stores skills under `.agents/skills/`
+and agents as TOML under `.codex/agents/`. Codex, Kimi Code, and Kodik expose
+canonical commands as skills. An explicit `type: "sse"` on a remote MCP source
+selects SSE in harnesses that expose this transport.
+
+See the native format references for [Claude Code](https://code.claude.com/docs/en/memory),
+[Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents),
+[Kimi Code](https://moonshotai.github.io/kimi-code/en/customization/agents),
+[Kodik](https://docs.kodik.ru/mcp/configuring.html),
+[OpenCode](https://opencode.ai/docs/config),
+and [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/rules/).
+
 By default, rules include a summary and a reference to the rendered rule in
 `.vaibe/var/harnesses/<harness>/rules/`. Set `options.use_full: true` to
 include the rendered rule text directly. When two harnesses need different
 content in the shared `AGENTS.md`, it points each harness to its own
 `AGENTS.md` under `.vaibe/var/harnesses/`.
-Skills, agents, commands, and MCP configuration go into the native
-`.cursor/` and `.kilo/` locations. The installer adds the generated files
+The installer adds the generated files
 and its local index at `.vaibe/var/harness-files.json` to the instance's
 `.gitignore`. Commit the canonical
 resources, `vaibe.yaml`, and `.gitignore` so others can regenerate the files.
