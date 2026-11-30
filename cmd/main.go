@@ -9,6 +9,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"vaibe-os/cli/internal/app/harness"
 	"vaibe-os/cli/internal/app/installpackage"
 	"vaibe-os/cli/internal/app/newinstance"
 )
@@ -21,6 +22,17 @@ func main() {
 		Name:  "vaibe",
 		Usage: "Command-line interface for vAIbe OS",
 		Commands: []*cli.Command{
+			{
+				Name:  "harness",
+				Usage: "Manage AI harnesses for an instance",
+				Commands: []*cli.Command{
+					{Name: "list", Usage: "List configured harnesses and their status", Action: harness.List},
+					{Name: "available", Usage: "List supported harnesses", Action: harness.Available},
+					{Name: "add", Usage: "Enable a supported harness", ArgsUsage: "<harness>", Action: harness.Add},
+					{Name: "del", Usage: "Remove a harness from the instance", ArgsUsage: "<harness>", Action: harness.Delete},
+					{Name: "install", Usage: "Generate native files for enabled harnesses", Action: harness.Install},
+				},
+			},
 			{
 				Name:  "package",
 				Usage: "Manage vAIbe OS packages",

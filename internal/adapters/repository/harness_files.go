@@ -1,0 +1,150 @@
+package repository
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"slices"
+	"strings"
+)
+
+type HarnessFiles struct{}
+
+const harnessIndex = ".vaibe/harness-files.json"
+
+func (HarnessFiles) Apply(root string, files map[string][]byte) error {
+	workspace, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer workspace.Close()
+	previous := make(map[string]string)
+	data, err := readNative(workspace, harnessIndex)
+	if err == nil {
+		if err := json.Unmarshal(data, &previous); err != nil {
+			return fmt.Errorf("read generated file index: %w", err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	next := make(map[string]string)
+	paths := make(map[string]bool)
+	for filename := range previous {
+		paths[filename] = true
+	}
+	for filename := range files {
+		paths[filename] = true
+	}
+	var write, remove []string
+	for _, filename := range slices.Sorted(maps.Keys(paths)) {
+		if !nativePath(filename) {
+			return fmt.Errorf("invalid generated file path %q", filename)
+		}
+		current, err := readNative(workspace, filename)
+		exists := err == nil
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		content, desired := files[filename]
+		old, owned := previous[filename]
+		if !desired {
+			if exists && digest(current) == old {
+				remove = append(remove, filename)
+			}
+			continue
+		}
+		hash := digest(content)
+		if exists && digest(current) == hash {
+			if owned {
+				next[filename] = hash
+			}
+			continue
+		}
+		if exists && (!owned || digest(current) != old) {
+			return fmt.Errorf("cannot overwrite existing or modified file %s", filename)
+		}
+		write = append(write, filename)
+		next[filename] = hash
+	}
+	oldIgnore, err := readNative(workspace, ".gitignore")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	newIgnore, err := harnessIgnore(string(oldIgnore), next)
+	if err != nil {
+		return err
+	}
+	for _, filename := range write {
+		if err := writeNative(workspace, filename, files[filename]); err != nil {
+			return err
+		}
+	}
+	for _, filename := range remove {
+		if err := workspace.Remove(filename); err != nil {
+			return err
+		}
+	}
+	if len(next) > 0 {
+		data, err = json.MarshalIndent(next, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := writeNative(workspace, harnessIndex, append(data, '\n')); err != nil {
+			return err
+		}
+	} else if err := workspace.Remove(harnessIndex); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if newIgnore != string(oldIgnore) {
+		return writeNative(workspace, ".gitignore", []byte(newIgnore))
+	}
+	return nil
+}
+
+func nativePath(filename string) bool {
+	return fs.ValidPath(filename) && (filename == "AGENTS.md" ||
+		strings.HasPrefix(filename, ".cursor/") || strings.HasPrefix(filename, ".kilo/"))
+}
+
+func readNative(workspace *os.Root, filename string) ([]byte, error) {
+	name := ""
+	for part := range strings.SplitSeq(filename, "/") {
+		name = path.Join(name, part)
+		info, err := workspace.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if (name == filename && !info.Mode().IsRegular()) || (name != filename && !info.IsDir()) {
+			return nil, fmt.Errorf("unexpected file type at %s", name)
+		}
+	}
+	return workspace.ReadFile(filename)
+}
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func writeNative(workspace *os.Root, filename string, data []byte) error {
+	if err := workspace.MkdirAll(path.Dir(filename), 0o755); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(workspace.Name(), ".vaibe-harness-*")
+	if err != nil {
+		return err
+	}
+	name := path.Base(temp.Name())
+	defer workspace.Remove(name)
+	_, writeErr := temp.Write(data)
+	if err := errors.Join(writeErr, temp.Chmod(0o644), temp.Close()); err != nil {
+		return err
+	}
+	return workspace.Rename(name, filename)
+}

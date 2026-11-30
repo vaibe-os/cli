@@ -36,7 +36,7 @@ func (Instances) Lock(root string) (func() error, error) {
 	lock := filepath.Join(packages, ".install-lock")
 	if err := os.Mkdir(lock, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return nil, fmt.Errorf("package installation is locked at %s", lock)
+			return nil, fmt.Errorf("instance is locked at %s", lock)
 		}
 		return nil, err
 	}
@@ -97,7 +97,11 @@ func (Instances) AddDependency(root, dependency string) error {
 		mapping.Content = append(mapping.Content, key, &sequence)
 	}
 
-	data, err := yaml.Marshal(&document)
+	return writeInstance(root, &document)
+}
+
+func writeInstance(root string, document *yaml.Node) error {
+	data, err := yaml.Marshal(document)
 	if err != nil {
 		return err
 	}

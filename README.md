@@ -46,3 +46,54 @@ With a source, it installs the package and adds the dependency to the manifest.
 The package's own `vaibe.yaml` supplies its name under `.vaibe/packages/`.
 Relative sources in the manifest are resolved from the instance root. When
 adding a package, the path you enter is relative to your current directory.
+
+## Configure harnesses
+
+```sh
+vaibe harness available
+vaibe harness add cursor
+vaibe harness list
+vaibe harness install
+vaibe harness del cursor
+```
+
+`available` lists the supported harnesses, Cursor and Kilo. The other commands
+operate on the current instance. `add` enables a harness and preserves its
+options. Set `enabled: false` in `vaibe.yaml` to pause it. `del` removes its
+configuration.
+
+```yaml
+harnesses:
+  cursor:
+    enabled: true
+    options:
+      use_rules: true
+  kilo:
+    enabled: false
+    options:
+      use_rules: true
+      use_full: true
+```
+
+Run `install` after changing the manifest or canonical resources. It reads
+`core` first, the other installed packages in alphabetical order, then
+`.vaibe/instance/`. Later resources override earlier resources of the same kind
+and name. Only enabled harnesses produce files.
+
+Resources live in named subdirectories under `rules/`, `skills/`, `agents/`,
+`mcps/`, and `commands/`. The default entry files are `RULE.md`, `SKILL.md`,
+`AGENT.md`, `MCP.json`, and `COMMAND.md`. A resource's `vaibe.yaml` can set
+`name`, `summary`, and `<kind>.main`. An MCP file describes one server with
+`command`, optional `args` and `env`, or with `url` and optional `headers`.
+
+Rules use the shared `AGENTS.md` by default. Set `options.use_rules: true`
+for Cursor to generate `.cursor/rules/*.mdc`, or for Kilo to generate
+`.kilo/rules/*.md` and register them in `.kilo/kilo.json`.
+By default, rules include a summary and a reference to the canonical file.
+Set `options.use_full: true` to include the full rule text. If both harnesses
+use the shared `AGENTS.md`, full text is used when either requests it.
+Skills, agents, commands, and MCP configuration go into the native
+`.cursor/` and `.kilo/` locations. The installer adds the generated files
+and its local index to the instance's `.gitignore`. Commit the canonical
+resources, `vaibe.yaml`, and `.gitignore` so others can regenerate the files.
+Installation stops on a conflicting hand-written or edited file.
