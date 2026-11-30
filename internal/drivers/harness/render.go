@@ -32,7 +32,7 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 		switch resource.Kind {
 		case "rule":
 			rule := string(body)
-			native := nativeRulePath(profile, config, resource.Name)
+			native := nativeRulePath(profile, config, resource)
 			target := ruleTargets[resource.Source]
 			if native != target {
 				files[target] = body

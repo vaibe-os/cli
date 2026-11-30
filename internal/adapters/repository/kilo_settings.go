@@ -72,18 +72,16 @@ func mergeKiloSettings(workspace *os.Root, current, desired []byte, previous map
 		return kiloMerge{}, err
 	}
 	if len(oldRules) > 0 || len(newRules) > 0 {
-		existingRules = slices.DeleteFunc(existingRules, func(rule string) bool {
-			return slices.Contains(oldRules, rule) && !slices.Contains(newRules, rule)
-		})
 		var managedRules []string
 		for _, rule := range newRules {
 			if slices.Contains(oldRules, rule) || !slices.Contains(existingRules, rule) {
 				managedRules = append(managedRules, rule)
 			}
-			if !slices.Contains(existingRules, rule) {
-				existingRules = append(existingRules, rule)
-			}
 		}
+		manualRules := slices.DeleteFunc(existingRules, func(rule string) bool {
+			return slices.Contains(oldRules, rule) || slices.Contains(newRules, rule)
+		})
+		existingRules = slices.Concat(newRules, manualRules)
 		if len(managedRules) > 0 {
 			managed["instructions"] = managedRules
 		}

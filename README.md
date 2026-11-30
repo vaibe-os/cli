@@ -82,6 +82,14 @@ Run `install` after changing the manifest or canonical resources. It reads
 `.vaibe/instance/`. Later resources override earlier resources of the same kind
 and name. Only enabled harnesses produce files.
 
+Rules are emitted in layer order: `core` (0), other packages (1), then the
+instance (2). Set `rule.order` in a rule's `vaibe.yaml` to place it within
+its layer. Lower numbers come first. The range is 0–999 and the default is
+999. Rules with the same order are sorted by name. Native rule filenames
+encode both values, for example `0-001-ontological-laws.mdc` or
+`1-000-project-structure.md`. The same order applies to shared instructions
+and to generated Kilo and OpenCode `instructions` arrays.
+
 Resources live in named subdirectories under `rules/`, `skills/`, `agents/`,
 `mcps/`, and `commands/`. The default entry files are `RULE.md`, `SKILL.md`,
 `AGENT.md`, `MCP.json`, and `COMMAND.md`. A resource's `vaibe.yaml` can set

@@ -12,11 +12,17 @@ import (
 
 func (Instances) Find(start string) (string, error) {
 	for dir := start; ; dir = filepath.Dir(dir) {
-		_, err := os.Stat(filepath.Join(dir, "vaibe.yaml"))
+		path := filepath.Join(dir, "vaibe.yaml")
+		data, err := os.ReadFile(path)
 		if err == nil {
-			return dir, nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
+			var declaration struct{ Schema struct{ Kind string } }
+			if err := yaml.Unmarshal(data, &declaration); err != nil {
+				return "", fmt.Errorf("read %s: %w", path, err)
+			}
+			if declaration.Schema.Kind != "Project" && declaration.Schema.Kind != "Task" {
+				return dir, nil
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
 		if filepath.Dir(dir) == dir {

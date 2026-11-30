@@ -6,6 +6,14 @@ type Harness struct {
 	UseFull  bool
 }
 
+type RuleLayer int
+
+const (
+	CoreRuleLayer RuleLayer = iota
+	PackageRuleLayer
+	InstanceRuleLayer
+)
+
 type Resource struct {
 	Kind              string
 	Name              string
@@ -14,4 +22,6 @@ type Resource struct {
 	OverriddenSources []string
 	Files             map[string][]byte
 	Main              string
+	RuleLayer         RuleLayer
+	RuleOrder         int
 }

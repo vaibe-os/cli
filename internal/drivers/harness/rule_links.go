@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"fmt"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -13,11 +14,12 @@ import (
 
 var markdownDestination = regexp.MustCompile(`\]\((<[^>\r\n]+>|[^\s()<>]+)`)
 
-func nativeRulePath(profile profile, config entity.Harness, name string) string {
+func nativeRulePath(profile profile, config entity.Harness, resource entity.Resource) string {
 	if !config.UseRules || profile.ruleExtension == "" {
 		return ""
 	}
-	return path.Join(profile.directory, "rules", name+profile.ruleExtension)
+	filename := fmt.Sprintf("%d-%03d-%s%s", resource.RuleLayer, resource.RuleOrder, resource.Name, profile.ruleExtension)
+	return path.Join(profile.directory, "rules", filename)
 }
 
 func ruleLinkTargets(name string, profile profile, config entity.Harness, resources []entity.Resource) map[string]string {
@@ -26,7 +28,7 @@ func ruleLinkTargets(name string, profile profile, config entity.Harness, resour
 		if resource.Kind != "rule" {
 			continue
 		}
-		target := nativeRulePath(profile, config, resource.Name)
+		target := nativeRulePath(profile, config, resource)
 		if !config.UseFull || target == "" {
 			target = path.Join(harness.VariantDirectory, name, "rules", resource.Name+".md")
 		}

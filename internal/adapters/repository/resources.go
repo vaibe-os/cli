@@ -20,6 +20,8 @@ type Resources struct{}
 
 var resourceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
+const defaultRuleOrder = 999
+
 var resourceKinds = []struct{ directory, kind, main string }{
 	{"rules", "rule", "RULE.md"},
 	{"skills", "skill", "SKILL.md"},
@@ -63,7 +65,18 @@ func (Resources) Load(root string) ([]entity.Resource, error) {
 		result = append(result, resource)
 	}
 	slices.SortFunc(result, func(a, b entity.Resource) int {
-		return cmp.Compare(a.Kind+"/"+a.Name, b.Kind+"/"+b.Name)
+		if kinds := cmp.Compare(a.Kind, b.Kind); kinds != 0 {
+			return kinds
+		}
+		if a.Kind == "rule" {
+			if layer := cmp.Compare(a.RuleLayer, b.RuleLayer); layer != 0 {
+				return layer
+			}
+			if order := cmp.Compare(a.RuleOrder, b.RuleOrder); order != 0 {
+				return order
+			}
+		}
+		return cmp.Compare(a.Name, b.Name)
 	})
 	return result, nil
 }
@@ -80,6 +93,13 @@ func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource)
 		if err := yaml.Unmarshal(data, &manifest); err != nil {
 			return err
 		}
+	}
+	layer := entity.PackageRuleLayer
+	switch base {
+	case ".vaibe/packages/core":
+		layer = entity.CoreRuleLayer
+	case ".vaibe/instance":
+		layer = entity.InstanceRuleLayer
 	}
 	for _, spec := range resourceKinds {
 		directory := spec.directory
@@ -115,6 +135,7 @@ func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource)
 			if previous, ok := resolved[key]; ok && spec.kind == "rule" {
 				resource.OverriddenSources = append(previous.OverriddenSources, previous.Source)
 			}
+			resource.RuleLayer = layer
 			resolved[key] = resource
 		}
 	}
@@ -122,7 +143,7 @@ func loadResources(tree fs.FS, base string, resolved map[string]entity.Resource)
 }
 
 func loadResource(tree fs.FS, dir, kind, main string) (entity.Resource, error) {
-	resource := entity.Resource{Kind: kind, Name: path.Base(dir), Main: main, Files: make(map[string][]byte)}
+	resource := entity.Resource{Kind: kind, Name: path.Base(dir), Main: main, Files: make(map[string][]byte), RuleOrder: defaultRuleOrder}
 	data, err := fs.ReadFile(tree, path.Join(dir, "vaibe.yaml"))
 	if err == nil {
 		var manifest struct {
@@ -145,12 +166,22 @@ func loadResource(tree fs.FS, dir, kind, main string) (entity.Resource, error) {
 		}
 		mapping := document.Content[0]
 		if index := yamlKey(mapping, kind); index >= 0 {
-			var section struct{ Main string }
+			var section struct {
+				Main  string
+				Order yaml.Node
+			}
 			if err := mapping.Content[index+1].Decode(&section); err != nil {
 				return resource, err
 			}
 			if section.Main != "" {
 				resource.Main = section.Main
+			}
+			if kind == "rule" && section.Order.Kind != 0 {
+				var order int
+				if section.Order.ShortTag() != "!!int" || section.Order.Decode(&order) != nil || order < 0 || order > defaultRuleOrder {
+					return resource, fmt.Errorf("rule.order must be an integer between 0 and %d", defaultRuleOrder)
+				}
+				resource.RuleOrder = order
 			}
 		}
 		if manifest.Name != "" {
