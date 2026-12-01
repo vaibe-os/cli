@@ -20,6 +20,12 @@ import (
 
 type Resources struct{}
 
+type missingPackageError struct{ packages []string }
+
+func (err *missingPackageError) Error() string {
+	return fmt.Sprintf("missing installed dependencies: %s; run vaibe package install", strings.Join(err.packages, ", "))
+}
+
 var resourceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 const defaultRuleOrder = 999
@@ -118,7 +124,7 @@ func activePackageRoots(tree fs.FS, root string) ([]string, error) {
 	}
 	if len(pending) > 0 {
 		missing := slices.Sorted(maps.Keys(pending))
-		return roots, fmt.Errorf("missing installed dependencies: %s; run vaibe package install", strings.Join(missing, ", "))
+		return roots, &missingPackageError{packages: missing}
 	}
 	return roots, nil
 }

@@ -1,0 +1,391 @@
+package network
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/urfave/cli/v3"
+	"go.yaml.in/yaml/v3"
+
+	"vaibe-os/cli/internal/adapters/repository"
+	driver "vaibe-os/cli/internal/drivers/network"
+	"vaibe-os/cli/internal/entity"
+	usecase "vaibe-os/cli/internal/usecase/network"
+)
+
+type runtime struct {
+	root    string
+	config  *repository.NetworkConfig
+	service usecase.Service
+	store   *repository.NetworkStore
+	routes  map[string]driver.Destination
+	relay   string
+}
+
+func instanceRoot() (string, error) {
+	start, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return (repository.Instances{}).Find(start)
+}
+
+func Init(_ context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 0 {
+		return errors.New("usage: vaibe network init")
+	}
+	root, err := instanceRoot()
+	if err != nil {
+		return err
+	}
+	repo := repository.Instances{}
+	unlock, err := repo.Lock(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	config, err := repo.Network(root)
+	if err != nil {
+		return err
+	}
+	if err := repo.IgnoreNetwork(root); err != nil {
+		return err
+	}
+	dir := filepath.Join(root, repository.NetworkDirectory)
+	if err := privateDirectory(dir); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "identity.json")
+	identity, err := readIdentity(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if config != nil && config.ID != "" {
+			return errors.New("network is configured but local keys are missing; restore identity.json")
+		}
+		identity, err = driver.NewIdentity()
+		if err == nil {
+			err = saveIdentity(path, identity)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if _, _, err := identity.PublicKeys(); err != nil {
+		return err
+	}
+	if err := repo.EnableNetwork(root, identity.ID); err != nil {
+		return err
+	}
+	return printIdentity(cmd.Writer, identity)
+}
+
+func Status(_ context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 0 {
+		return errors.New("usage: vaibe network status")
+	}
+	root, err := instanceRoot()
+	if err != nil {
+		return err
+	}
+	config, err := (repository.Instances{}).Network(root)
+	if err != nil {
+		return err
+	}
+	if config == nil {
+		return writeJSON(cmd.Writer, map[string]bool{"enabled": false})
+	}
+	identity, err := readIdentity(filepath.Join(root, repository.NetworkDirectory, "identity.json"))
+	if err != nil {
+		return err
+	}
+	if config.ID != identity.ID {
+		return errors.New("network ID does not match local keys")
+	}
+	return printIdentity(cmd.Writer, identity)
+}
+
+func printIdentity(out io.Writer, identity driver.Identity) error {
+	signing, encryption, err := identity.PublicKeys()
+	if err != nil {
+		return err
+	}
+	return writeJSON(out, map[string]string{
+		"id": identity.ID, "signing_key": signing, "encryption_key": encryption,
+	})
+}
+
+func openRuntime() (*runtime, error) {
+	root, err := instanceRoot()
+	if err != nil {
+		return nil, err
+	}
+	config, err := (repository.Instances{}).Network(root)
+	if err != nil {
+		return nil, err
+	}
+	if config == nil || !driver.ValidID(config.ID) {
+		return nil, errors.New("network is not initialized; run vaibe network init")
+	}
+	dir := filepath.Join(root, repository.NetworkDirectory)
+	identity, err := readIdentity(filepath.Join(dir, "identity.json"))
+	if err != nil {
+		return nil, err
+	}
+	if identity.ID != config.ID {
+		return nil, errors.New("network ID does not match local keys")
+	}
+	if _, _, err := identity.PublicKeys(); err != nil {
+		return nil, err
+	}
+	var relay string
+	if config.RelayURL != "" {
+		relay, err = driver.Endpoint(config.RelayURL)
+		if err != nil {
+			return nil, fmt.Errorf("relay_url: %w", err)
+		}
+	}
+	peers := make(map[string]usecase.PeerKeys)
+	routes := make(map[string]driver.Destination)
+	for id, peer := range config.Peers {
+		if !driver.ValidID(id) || id == config.ID {
+			return nil, fmt.Errorf("invalid peer ID %q", id)
+		}
+		if err := driver.ValidateKeys(peer.SigningKey, peer.EncryptionKey); err != nil {
+			return nil, fmt.Errorf("peer %s: %w", id, err)
+		}
+		peers[id] = usecase.PeerKeys{Signing: peer.SigningKey, Encryption: peer.EncryptionKey}
+		switch {
+		case peer.ViaRelay && relay != "" && peer.Endpoint == "":
+			routes[id] = driver.Destination{ViaRelay: true}
+		case !peer.ViaRelay && peer.Endpoint != "":
+			endpoint, err := driver.Endpoint(peer.Endpoint)
+			if err != nil {
+				return nil, fmt.Errorf("peer %s: %w", id, err)
+			}
+			routes[id] = driver.Destination{Endpoint: endpoint}
+		default:
+			return nil, fmt.Errorf("peer %s requires either endpoint or via_relay with a relay_url", id)
+		}
+	}
+	store, err := repository.OpenNetworkStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	service := usecase.Service{ID: config.ID, Peers: peers, Codec: identity, Store: store,
+		Validate: func(key entity.MessageType, payload json.RawMessage) (bool, error) {
+			types, err := repository.LoadMessageTypes(root)
+			if err != nil {
+				return false, err
+			}
+			return types.Validate(key, payload)
+		},
+	}
+	return &runtime{root: root, config: config, service: service, store: store, routes: routes, relay: relay}, nil
+}
+
+func privateDirectory(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("network state must be stored in a local directory")
+	}
+	return nil
+}
+
+func readIdentity(filename string) (driver.Identity, error) {
+	var identity driver.Identity
+	info, err := os.Lstat(filename)
+	if err != nil {
+		return identity, err
+	}
+	if !info.Mode().IsRegular() {
+		return identity, errors.New("network identity must be a regular file")
+	}
+	data, err := os.ReadFile(filename)
+	if err == nil {
+		err = json.Unmarshal(data, &identity)
+	}
+	return identity, err
+}
+
+func saveIdentity(filename string, identity driver.Identity) error {
+	file, err := os.CreateTemp(filepath.Dir(filename), ".identity-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := errors.Join(json.NewEncoder(file).Encode(identity), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), filename)
+}
+
+func tlsFiles(cmd *cli.Command) driver.TLSFiles {
+	return driver.TLSFiles{Certificate: cmd.String("tls-cert"), Key: cmd.String("tls-key"), CA: cmd.String("tls-ca")}
+}
+
+func Serve(ctx context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 0 {
+		return errors.New("usage: vaibe network serve [options]")
+	}
+	instance, err := openRuntime()
+	if err != nil {
+		return err
+	}
+	defer instance.store.Close()
+	config, err := tlsFiles(cmd).Config()
+	if err != nil {
+		return err
+	}
+	if err := driver.ValidateIdentity(config, instance.config.ID); err != nil {
+		return err
+	}
+	return driver.Serve(ctx, cmd.String("listen"), config, driver.DirectHandler(instance.service))
+}
+
+func Sync(ctx context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 0 {
+		return errors.New("usage: vaibe network sync [--watch] [TLS options]")
+	}
+	instance, err := openRuntime()
+	if err != nil {
+		return err
+	}
+	defer instance.store.Close()
+	config, err := tlsFiles(cmd).Config()
+	if err != nil {
+		return err
+	}
+	if err := driver.ValidateIdentity(config, instance.config.ID); err != nil {
+		return err
+	}
+	transport := driver.NewTransport(config, instance.routes, instance.relay)
+	defer transport.Close()
+	lastWaiting := make(map[entity.MessageRef]bool)
+	sync := func() error {
+		syncErr := instance.service.Sync(ctx, transport)
+		rows, err := instance.store.List(ctx, "in")
+		if err != nil {
+			return errors.Join(syncErr, err)
+		}
+		waiting := make(map[entity.MessageRef]bool)
+		for _, record := range rows {
+			if record.State != entity.AwaitingPackage {
+				continue
+			}
+			ref := entity.MessageRef{Sender: record.Envelope.Sender, ID: record.Envelope.ID}
+			waiting[ref] = true
+			if !lastWaiting[ref] {
+				_, err := fmt.Fprintf(cmd.Writer, "Message %s from %s needs %s/%s v%d. Review it with vaibe message inbox.\n",
+					ref.ID, ref.Sender, record.Type.Package, record.Type.Name, record.Type.Version)
+				if err != nil {
+					return errors.Join(syncErr, err)
+				}
+			}
+		}
+		lastWaiting = waiting
+		return syncErr
+	}
+	if !cmd.Bool("watch") {
+		return sync()
+	}
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		if err := sync(); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(cmd.ErrWriter, err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+func RelayServe(ctx context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 0 {
+		return errors.New("usage: vaibe network relay serve --config <file> --state-dir <dir> [TLS options]")
+	}
+	path, err := filepath.Abs(cmd.String("state-dir"))
+	if err != nil {
+		return err
+	}
+	file, err := os.Open(cmd.String("config"))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var relay struct{ Members map[string]string }
+	decoder := yaml.NewDecoder(file)
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&relay); err != nil {
+		return err
+	}
+	var trailing yaml.Node
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return errors.New("expected exactly one relay configuration document")
+	}
+	if len(relay.Members) == 0 {
+		return errors.New("relay configuration requires at least one member")
+	}
+	for id, key := range relay.Members {
+		if !driver.ValidID(id) {
+			return fmt.Errorf("invalid relay member ID %q", id)
+		}
+		if err := driver.ValidateSigningKey(key); err != nil {
+			return fmt.Errorf("relay member %s: %w", id, err)
+		}
+	}
+	config, err := tlsFiles(cmd).Config()
+	if err != nil {
+		return err
+	}
+	if err := privateDirectory(path); err != nil {
+		return err
+	}
+	store, err := repository.OpenRelayStore(path)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if err := store.Expire(ctx); err != nil {
+		return err
+	}
+	cleanup, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-cleanup.Done():
+				return
+			case <-ticker.C:
+				if err := store.Expire(cleanup); err != nil && cleanup.Err() == nil {
+					fmt.Fprintln(cmd.ErrWriter, err)
+				}
+			}
+		}
+	}()
+	defer func() { cancel(); <-done }()
+	return driver.Serve(ctx, cmd.String("listen"), config, driver.RelayHandler(store, relay.Members))
+}
+
+func writeJSON(out io.Writer, value any) error {
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(value)
+}

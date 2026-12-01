@@ -12,6 +12,7 @@ import (
 	"vaibe-os/cli/internal/app/harness"
 	"vaibe-os/cli/internal/app/installpackage"
 	"vaibe-os/cli/internal/app/instanceguards"
+	"vaibe-os/cli/internal/app/network"
 	"vaibe-os/cli/internal/app/newinstance"
 )
 
@@ -23,6 +24,43 @@ func main() {
 		Name:  "vaibe",
 		Usage: "Command-line interface for vAIbe OS",
 		Commands: []*cli.Command{
+			{
+				Name: "network", Usage: "Connect vAIbe OS instances",
+				Commands: []*cli.Command{
+					{Name: "init", Usage: "Create a local network identity", Action: network.Init},
+					{Name: "status", Usage: "Show the local public identity", Action: network.Status},
+					{Name: "serve", Usage: "Receive direct messages over HTTPS", Flags: networkTLSFlags(
+						&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8433", Usage: "HTTPS listen address"}), Action: network.Serve},
+					{Name: "sync", Usage: "Send queued messages and receive relay mail", Flags: networkTLSFlags(
+						&cli.BoolFlag{Name: "watch", Usage: "Keep synchronizing until stopped"}), Action: network.Sync},
+					{Name: "relay", Usage: "Operate a store-and-forward relay", Commands: []*cli.Command{
+						{Name: "serve", Usage: "Run an HTTPS relay", Flags: networkTLSFlags(
+							&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8434", Usage: "HTTPS listen address"},
+							&cli.StringFlag{Name: "config", Required: true, Usage: "Relay membership YAML file"},
+							&cli.StringFlag{Name: "state-dir", Required: true, Usage: "Directory for the relay queue"}), Action: network.RelayServe},
+					}},
+				},
+			},
+			{
+				Name: "message", Usage: "Send and review inter-instance messages",
+				Commands: []*cli.Command{
+					{Name: "types", Usage: "List registered application message types", Action: network.Types},
+					{Name: "send", Usage: "Queue an application message", ArgsUsage: "<peer-id>", Flags: messagePayloadFlags(), Action: network.Send},
+					{Name: "inbox", Usage: "List inbound messages", Action: network.Inbox},
+					{Name: "outbox", Usage: "List outbound messages and delivery status", Action: network.Outbox},
+					{Name: "show", Usage: "Read a message from the inbox", ArgsUsage: "<message-id>", Flags: []cli.Flag{
+						&cli.StringFlag{Name: "sender", Usage: "Disambiguate the ID by sender"},
+					}, Action: network.Show},
+					{Name: "claim", Usage: "Reserve a message for work in a local project", ArgsUsage: "<message-id>", Flags: []cli.Flag{
+						&cli.StringFlag{Name: "sender", Usage: "Disambiguate the ID by sender"},
+						&cli.StringFlag{Name: "project", Required: true, Usage: "Existing local project directory name"},
+					}, Action: network.Claim},
+					{Name: "decide", Usage: "Resolve a pending package or send an application reply", ArgsUsage: "<message-id>", Flags: append(messagePayloadFlags(),
+						&cli.StringFlag{Name: "sender", Usage: "Disambiguate the ID by sender"},
+						&cli.BoolFlag{Name: "retry-package", Usage: "Recheck the type after installing the package"},
+						&cli.BoolFlag{Name: "reject-package", Usage: "Decline installation and reject the message"}), Action: network.Decide},
+				},
+			},
 			{
 				Name:  "harness",
 				Usage: "Manage AI harnesses for an instance",
@@ -83,5 +121,22 @@ func main() {
 	if err := app.Run(ctx, os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+func networkTLSFlags(extra ...cli.Flag) []cli.Flag {
+	return append(extra,
+		&cli.StringFlag{Name: "tls-cert", Sources: cli.EnvVars("VAIBE_TLS_CERT"), Usage: "Path to a PEM TLS certificate"},
+		&cli.StringFlag{Name: "tls-key", Sources: cli.EnvVars("VAIBE_TLS_KEY"), Usage: "Path to a PEM TLS private key"},
+		&cli.StringFlag{Name: "tls-ca", Sources: cli.EnvVars("VAIBE_TLS_CA"), Usage: "Path to a trusted PEM CA bundle"},
+	)
+}
+
+func messagePayloadFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{Name: "package", Usage: "Installed package name"},
+		&cli.StringFlag{Name: "type", Usage: "Declared application message type"},
+		&cli.IntFlag{Name: "version", Value: 1, Usage: "Payload schema version"},
+		&cli.StringFlag{Name: "file", Usage: "JSON payload file, or - for stdin"},
 	}
 }

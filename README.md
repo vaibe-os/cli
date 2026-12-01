@@ -72,6 +72,12 @@ Use `--verbose` to see each guard's status (`passed`, `warning`, `failed`, or
 `incomplete`), its manifest path, and its finding count. In JSON, these details
 appear in the `checks` array.
 
+## Connect instances
+
+Use `vaibe network init` to enroll an instance and `vaibe message` to send
+and review messages. See [Inter-instance networking](docs/network.md) for
+direct, relay, and full-mesh setup, package-defined types, and task proposals.
+
 ## Configure harnesses
 
 ```sh
