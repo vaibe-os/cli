@@ -28,13 +28,13 @@ import (
 
 const defaultRelayListen = "127.0.0.1:8434"
 
-type coordinator struct {
-	ID       string `json:"id"`
-	Listen   string `json:"listen"`
-	Endpoint string `json:"endpoint"`
+type relayConfig struct {
+	ID       string `json:"id" yaml:"id"`
+	Listen   string `json:"listen" yaml:"listen"`
+	Endpoint string `json:"endpoint" yaml:"endpoint"`
 }
 
-type coordinatorLink struct {
+type relayLink struct {
 	ID          string    `json:"id"`
 	Endpoint    string    `json:"endpoint"`
 	Fingerprint string    `json:"tls_fingerprint"`
@@ -44,7 +44,7 @@ type coordinatorLink struct {
 
 func RelayInit(_ context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
-		return errors.New("usage: vaibe network relay init [options]")
+		return errors.New("usage: vaibe relay init [options]")
 	}
 	listen := cmd.String("listen")
 	if err := validateListen(listen); err != nil {
@@ -62,7 +62,7 @@ func RelayInit(_ context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	dir, err := filepath.Abs(cmd.String("state-dir"))
+	dir, err := relayDirectory(cmd)
 	if err != nil {
 		return err
 	}
@@ -72,27 +72,26 @@ func RelayInit(_ context.Context, cmd *cli.Command) error {
 	if err := ignoreRelayState(dir); err != nil {
 		return err
 	}
-	stored, err := loadCoordinator(dir)
+	unlock, err := lockProcess(filepath.Join(dir, ".config.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	stored, err := loadRelay(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		stored = coordinator{ID: uuid.NewString(), Listen: listen, Endpoint: endpoint}
-		path := filepath.Join(dir, "coordinator.json")
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(json.NewEncoder(file).Encode(stored), file.Close()); err != nil {
-			_ = os.Remove(path)
+		stored = relayConfig{ID: uuid.NewString(), Listen: listen, Endpoint: endpoint}
+		if err := repository.WriteNetworkState(filepath.Join(dir, "relay.yaml"), "Relay", stored); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
 	} else if stored.Listen != listen || stored.Endpoint != endpoint {
-		return errors.New("coordinator already initialized with a different address")
+		return errors.New("relay already initialized with a different address")
 	}
 	if err := driver.CreateLocalTLS(dir, stored.ID); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(cmd.Writer, "Coordinator initialized at %s\n", stored.Endpoint)
+	_, err = fmt.Fprintf(cmd.Writer, "Relay initialized at %s\n", stored.Endpoint)
 	return err
 }
 
@@ -108,40 +107,36 @@ func ignoreRelayState(dir string) error {
 	return errors.Join(err, file.Close())
 }
 
-func loadCoordinator(dir string) (coordinator, error) {
-	var state coordinator
-	data, err := os.ReadFile(filepath.Join(dir, "coordinator.json"))
-	if err != nil {
-		return state, err
-	}
-	if err := json.Unmarshal(data, &state); err != nil {
+func loadRelay(dir string) (relayConfig, error) {
+	var state relayConfig
+	if err := repository.ReadLegacyNetworkState(filepath.Join(dir, "relay.yaml"), "Relay", filepath.Join(dir, "coordinator.json"), &state); err != nil {
 		return state, err
 	}
 	endpoint, err := driver.Endpoint(state.Endpoint)
 	if !driver.ValidID(state.ID) || validateListen(state.Listen) != nil || err != nil || endpoint != state.Endpoint {
-		return state, errors.New("invalid coordinator configuration")
+		return state, errors.New("invalid relay configuration")
 	}
 	return state, nil
 }
 
-func coordinatorTLS(dir, id string, cmd *cli.Command) (*tls.Config, error) {
+func relayTLS(dir, id string, cmd *cli.Command) (*tls.Config, error) {
 	return loadTLS(dir, id, tlsFiles(cmd))
 }
 
 func RelayInvite(ctx context.Context, cmd *cli.Command) error {
-	isolation := cmd.Args().First()
-	if cmd.NArg() > 1 || (cmd.NArg() == 1 && !validIsolation.MatchString(isolation)) {
-		return errors.New("usage: vaibe network relay invite [<isolation>]")
+	office := cmd.String("office")
+	if cmd.NArg() != 0 || (cmd.IsSet("office") && !validOffice.MatchString(office)) {
+		return errors.New("usage: vaibe relay invite [--office <name>]")
 	}
-	dir, err := filepath.Abs(cmd.String("state-dir"))
+	dir, err := relayDirectory(cmd)
 	if err != nil {
 		return err
 	}
-	state, err := loadCoordinator(dir)
+	state, err := loadRelay(dir)
 	if err != nil {
-		return fmt.Errorf("initialize the coordinator first: %w", err)
+		return fmt.Errorf("initialize the relay first: %w", err)
 	}
-	config, err := coordinatorTLS(dir, state.ID, cmd)
+	config, err := relayTLS(dir, state.ID, cmd)
 	if err != nil {
 		return err
 	}
@@ -151,72 +146,89 @@ func RelayInvite(ctx context.Context, cmd *cli.Command) error {
 	}
 	defer store.Close()
 	token := base64.RawURLEncoding.EncodeToString(randBytes())
-	link := coordinatorLink{ID: state.ID, Endpoint: state.Endpoint, Fingerprint: driver.Fingerprint(config.Certificates[0].Leaf),
+	link := relayLink{ID: state.ID, Endpoint: state.Endpoint, Fingerprint: driver.Fingerprint(config.Certificates[0].Leaf),
 		Token: token, Expires: time.Now().Add(invitationTTL).UTC().Truncate(time.Second)}
-	if err := store.Invite(ctx, isolation, usecase.Digest(token), link.Expires); err != nil {
+	if err := store.Invite(ctx, office, usecase.Digest(token), link.Expires); err != nil {
 		return err
 	}
 	return printLink(cmd.Writer, "relay", "invite", link)
 }
 
-var validIsolation = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var validOffice = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-func RelayIsolationCreate(ctx context.Context, cmd *cli.Command) error {
+func RelayOfficeAdd(ctx context.Context, cmd *cli.Command) error {
 	name := cmd.Args().First()
-	if cmd.NArg() != 1 || !validIsolation.MatchString(name) {
-		return errors.New("usage: vaibe network relay isolation create <name>; use up to 63 lowercase letters, digits or hyphens")
+	if cmd.NArg() != 1 || !validOffice.MatchString(name) {
+		return errors.New("usage: vaibe relay office add <name>; use up to 63 lowercase letters, digits or hyphens")
 	}
-	store, err := openIsolationStore(cmd)
+	store, err := openOfficeStore(cmd)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	if err := store.CreateIsolation(ctx, name); err != nil {
+	if err := store.AddOffice(ctx, name); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(cmd.Writer, "Isolation %s is ready.\n", name)
+	_, err = fmt.Fprintf(cmd.Writer, "Office %s is ready.\n", name)
 	return err
 }
 
-func RelayIsolationList(ctx context.Context, cmd *cli.Command) error {
-	if cmd.NArg() != 0 {
-		return errors.New("usage: vaibe network relay isolation list")
+func RelayOfficeRemove(ctx context.Context, cmd *cli.Command) error {
+	name := cmd.Args().First()
+	if cmd.NArg() != 1 || !validOffice.MatchString(name) {
+		return errors.New("usage: vaibe relay office remove <name>")
 	}
-	store, err := openIsolationStore(cmd)
+	store, err := openOfficeStore(cmd)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	isolations, err := store.Isolations(ctx)
+	if err := store.RemoveOffice(ctx, name); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.Writer, "Office %s removed.\n", name)
+	return err
+}
+
+func RelayOfficeList(ctx context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 0 {
+		return errors.New("usage: vaibe relay office list")
+	}
+	store, err := openOfficeStore(cmd)
 	if err != nil {
 		return err
 	}
-	return writeJSON(cmd.Writer, isolations)
+	defer store.Close()
+	offices, err := store.Offices(ctx)
+	if err != nil {
+		return err
+	}
+	return writeJSON(cmd.Writer, offices)
 }
 
-func openIsolationStore(cmd *cli.Command) (*repository.RelayStore, error) {
-	dir, err := filepath.Abs(cmd.String("state-dir"))
+func openOfficeStore(cmd *cli.Command) (*repository.RelayStore, error) {
+	dir, err := relayDirectory(cmd)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := loadCoordinator(dir); err != nil {
-		return nil, fmt.Errorf("initialize the coordinator first: %w", err)
+	if _, err := loadRelay(dir); err != nil {
+		return nil, fmt.Errorf("initialize the relay first: %w", err)
 	}
 	return repository.OpenRelayStore(dir)
 }
 
 func RelayJoin(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 1 {
-		return errors.New("usage: vaibe network relay join <invitation>")
+		return errors.New("usage: vaibe network join <invitation>")
 	}
-	var invite coordinatorLink
+	var invite relayLink
 	if err := readLink(cmd.Args().First(), "relay", "invite", &invite); err != nil {
 		return err
 	}
 	origin, err := driver.Endpoint(invite.Endpoint)
 	if err != nil || origin != invite.Endpoint || !driver.ValidID(invite.ID) || !driver.ValidFingerprint(invite.Fingerprint) ||
 		!validToken(invite.Token) || !invite.Expires.After(time.Now()) {
-		return errors.New("invalid or expired coordinator invitation")
+		return errors.New("invalid or expired relay invitation")
 	}
 	instance, err := openRuntime()
 	if err != nil {
@@ -224,7 +236,7 @@ func RelayJoin(ctx context.Context, cmd *cli.Command) error {
 	}
 	defer instance.store.Close()
 	if invite.ID == instance.service.ID {
-		return errors.New("cannot join this instance as a coordinator")
+		return errors.New("cannot join this instance as a relay")
 	}
 	config, err := instance.tlsConfig(cmd)
 	if err != nil {
@@ -245,9 +257,9 @@ func RelayJoin(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	if stored.RelayURL != "" && (stored.RelayURL != origin ||
+	if (stored.RelayID != "" && stored.RelayID != invite.ID) || stored.RelayURL != "" && (stored.RelayURL != origin ||
 		(stored.RelayFingerprint != "" && (stored.RelayFingerprint != invite.Fingerprint || stored.RelayID != invite.ID))) {
-		return errors.New("instance is already configured for a different coordinator")
+		return errors.New("instance is already configured for a different relay")
 	}
 	if err := driver.EnrollmentClient(ctx, config, origin, invite.ID, invite.Fingerprint, "/v1/enroll",
 		enrollment{Token: invite.Token, SigningKey: profile.SigningKey}); err != nil {
@@ -259,7 +271,7 @@ func RelayJoin(ctx context.Context, cmd *cli.Command) error {
 	if err := repo.SetNetworkRelay(instance.root, origin, invite.ID, invite.Fingerprint); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(cmd.Writer, "Joined coordinator at %s\n", origin)
+	_, err = fmt.Fprintf(cmd.Writer, "Joined relay at %s\n", origin)
 	return err
 }
 
@@ -269,11 +281,11 @@ type enrollment struct {
 }
 
 func serveManagedRelay(ctx context.Context, cmd *cli.Command, dir string, ready func() error) error {
-	state, err := loadCoordinator(dir)
+	state, err := loadRelay(dir)
 	if err != nil {
-		return fmt.Errorf("initialize the coordinator first: %w", err)
+		return fmt.Errorf("initialize the relay first: %w", err)
 	}
-	config, err := coordinatorTLS(dir, state.ID, cmd)
+	config, err := relayTLS(dir, state.ID, cmd)
 	if err != nil {
 		return err
 	}
@@ -283,7 +295,7 @@ func serveManagedRelay(ctx context.Context, cmd *cli.Command, dir string, ready 
 	}
 	return runRelay(ctx, cmd.ErrWriter, dir, func(store *repository.RelayStore) error {
 		relay := managedRelay(store, state.ID)
-		fmt.Fprintf(cmd.Writer, "Coordinator listening on %s\n", address)
+		fmt.Fprintf(cmd.Writer, "Relay listening on %s\n", address)
 		return driver.ServePeers(ctx, address, config, relay, ready)
 	})
 }
@@ -315,7 +327,7 @@ func managedRelay(store *repository.RelayStore, relayID string) http.Handler {
 		case errors.Is(err, repository.ErrRelayInvitationUnavailable):
 			http.Error(w, err.Error(), http.StatusForbidden)
 		case err != nil:
-			http.Error(w, "coordinator storage unavailable; retry shortly", http.StatusServiceUnavailable)
+			http.Error(w, "relay storage unavailable; retry shortly", http.StatusServiceUnavailable)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -347,13 +359,13 @@ func managedRelay(store *repository.RelayStore, relayID string) http.Handler {
 			if errors.Is(err, entity.ErrInvalidMessage) {
 				http.Error(w, "invalid peer identity", http.StatusForbidden)
 			} else {
-				http.Error(w, "coordinator storage unavailable; retry shortly", http.StatusServiceUnavailable)
+				http.Error(w, "relay storage unavailable; retry shortly", http.StatusServiceUnavailable)
 			}
 			return
 		}
 		peers, err := store.Peers(r.Context(), id)
 		if err != nil {
-			http.Error(w, "coordinator storage unavailable; retry shortly", http.StatusServiceUnavailable)
+			http.Error(w, "relay storage unavailable; retry shortly", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -396,7 +408,7 @@ func (instance *runtime) relayProfile() (entity.RelayPeer, error) {
 		return entity.RelayPeer{}, err
 	}
 	if !validRelayProfile(profile) {
-		return entity.RelayPeer{}, errors.New("invalid local coordinator peer profile")
+		return entity.RelayPeer{}, errors.New("invalid local relay peer profile")
 	}
 	return profile, nil
 }
@@ -409,12 +421,12 @@ func (instance *runtime) refreshRelayPeers(ctx context.Context, config *tls.Conf
 		if errors.Is(err, entity.ErrInvalidMessage) {
 			err = errors.Join(err, instance.store.ReplaceRelayPeers(ctx, id, nil))
 		}
-		return fmt.Errorf("refresh coordinator peers: %w", err)
+		return fmt.Errorf("refresh relay peers: %w", err)
 	}
 	seen := make(map[string]bool, len(peers))
 	for _, peer := range peers {
 		if !validRelayProfile(peer) || peer.ID == profile.ID || seen[peer.ID] {
-			return errors.New("coordinator returned an invalid peer directory")
+			return errors.New("relay returned an invalid peer directory")
 		}
 		seen[peer.ID] = true
 	}

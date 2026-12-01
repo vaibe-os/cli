@@ -36,65 +36,71 @@ func main() {
 					{Name: "join", Usage: "Join an instance using its invitation link", ArgsUsage: "<invitation>", Flags: pairFlags(), Action: network.Join},
 					{Name: "start", Usage: "Start receiving and synchronizing in the background", Flags: networkTLSFlags(
 						&cli.BoolFlag{Name: "foreground", Usage: "Keep the process in the foreground"},
-						&cli.StringFlag{Name: "listen", Usage: "Override the instance HTTPS listen address"}), Action: network.Start},
+						&cli.StringFlag{Name: "listen", Usage: "Save the instance HTTPS listen address"}), Action: network.Start},
 					{Name: "stop", Usage: "Stop this instance's managed network process", Action: network.Stop},
 					{Name: "serve", Usage: "Receive direct messages over HTTPS", Flags: networkTLSFlags(
-						&cli.StringFlag{Name: "listen", Usage: "Override the instance HTTPS listen address"}), Action: network.Serve},
-					{Name: "sync", Usage: "Send queued messages and receive relay mail", Flags: networkTLSFlags(
-						&cli.BoolFlag{Name: "watch", Usage: "Keep synchronizing until stopped"}), Action: network.Sync},
-					{Name: "team", Usage: "Share a team instance's mailbox across Git clones", Commands: []*cli.Command{
-						{Name: "init", Usage: "Enable the shared mailbox on the server checkout", Flags: []cli.Flag{
-							&cli.StringFlag{Name: "listen", Usage: "Team API listen address (default 127.0.0.1:8435)"},
-							&cli.StringFlag{Name: "endpoint", Usage: "Team API HTTPS origin reachable by member devices"},
-						}, Action: network.TeamInit},
-						{Name: "serve", Usage: "Run the shared mailbox HTTPS API", Action: network.TeamServe},
-						{Name: "invite", Usage: "Invite a new member with a one-time link", ArgsUsage: "<name>", Action: network.TeamInvite},
-						{Name: "invite-device", Usage: "Invite another device for an existing member", ArgsUsage: "<member-id>", Action: network.TeamInviteDevice},
-						{Name: "join", Usage: "Enroll this clone with a team invitation", ArgsUsage: "<invitation>", Action: network.TeamJoin},
-						{Name: "members", Usage: "List team members and, on the server, devices and publication status", Action: network.TeamMembers},
-						{Name: "publish", Usage: "Publish a member to connected coordinator peers", ArgsUsage: "<member-id>", Flags: []cli.Flag{
-							&cli.BoolFlag{Name: "off", Usage: "Remove the member from the external directory"},
-						}, Action: network.TeamPublish},
-						{Name: "admin", Usage: "Grant a member team assignment privileges", ArgsUsage: "<member-id>", Flags: []cli.Flag{
-							&cli.BoolFlag{Name: "off", Usage: "Remove team assignment privileges"},
-						}, Action: network.TeamAdmin},
-						{Name: "revoke", Usage: "Revoke a member or device", ArgsUsage: "<id>", Flags: []cli.Flag{
-							&cli.BoolFlag{Name: "device", Usage: "Revoke this device only"},
-						}, Action: network.TeamRevoke},
-					}},
-					{Name: "relay", Usage: "Operate a store-and-forward relay", Commands: []*cli.Command{
-						{Name: "init", Usage: "Initialize a coordinator", Flags: []cli.Flag{
-							relayStateFlag(),
-							&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8434", Usage: "Coordinator HTTPS listen address"},
-							&cli.StringFlag{Name: "endpoint", Usage: "Coordinator HTTPS origin reachable by instances"},
-						}, Action: network.RelayInit},
-						{Name: "serve", Usage: "Run an HTTPS relay", Flags: networkTLSFlags(
-							&cli.StringFlag{Name: "listen", Usage: "Override the coordinator HTTPS listen address"},
-							&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
-							relayStateFlag()), Action: network.RelayServe},
-						{Name: "start", Usage: "Start the coordinator in the background", Flags: networkTLSFlags(
-							&cli.BoolFlag{Name: "foreground", Usage: "Keep the process in the foreground"},
-							&cli.StringFlag{Name: "listen", Usage: "Override the coordinator HTTPS listen address"},
-							&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
-							relayStateFlag()), Action: network.RelayStart},
-						{Name: "stop", Usage: "Stop this directory's managed coordinator", Flags: []cli.Flag{
-							relayStateFlag(),
-						}, Action: network.RelayStop},
-						{Name: "isolation", Usage: "Manage isolated groups of coordinator members", Commands: []*cli.Command{
-							{Name: "create", Usage: "Create an isolation", ArgsUsage: "<name>", Flags: []cli.Flag{relayStateFlag()}, Action: network.RelayIsolationCreate},
-							{Name: "list", Usage: "List isolations and their member counts", Flags: []cli.Flag{relayStateFlag()}, Action: network.RelayIsolationList},
-						}},
-						{Name: "invite", Usage: "Create a one-time coordinator invitation", ArgsUsage: "[<isolation>]", Flags: networkTLSFlags(relayStateFlag()), Action: network.RelayInvite},
-						{Name: "join", Usage: "Join a coordinator using an invitation", ArgsUsage: "<invitation>", Flags: networkTLSFlags(), Action: network.RelayJoin},
-						{Name: "route", Usage: "Route an existing trusted peer through the coordinator", ArgsUsage: "<peer-name-or-id>", Flags: []cli.Flag{
-							&cli.BoolFlag{Name: "direct", Usage: "Restore the saved direct route"},
-						}, Action: network.RelayRoute},
-					}},
+						&cli.StringFlag{Name: "listen", Usage: "Save the instance HTTPS listen address"}), Action: network.Serve},
 				},
 			},
 			{
+				Name: "relay", Usage: "Operate a store-and-forward relay", Commands: []*cli.Command{
+					{Name: "init", Usage: "Initialize a relay", Flags: []cli.Flag{
+						relayStateFlag(),
+						&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8434", Usage: "Relay HTTPS listen address"},
+						&cli.StringFlag{Name: "endpoint", Usage: "Relay HTTPS origin reachable by instances"},
+					}, Action: network.RelayInit},
+					{Name: "serve", Usage: "Run an HTTPS relay", Flags: networkTLSFlags(
+						&cli.StringFlag{Name: "listen", Usage: "Override the relay HTTPS listen address"},
+						&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
+						relayStateFlag()), Action: network.RelayServe},
+					{Name: "start", Usage: "Start the relay in the background", Flags: networkTLSFlags(
+						&cli.BoolFlag{Name: "foreground", Usage: "Keep the process in the foreground"},
+						&cli.StringFlag{Name: "listen", Usage: "Override the relay HTTPS listen address"},
+						&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
+						relayStateFlag()), Action: network.RelayStart},
+					{Name: "stop", Usage: "Stop this directory's managed relay", Flags: []cli.Flag{
+						relayStateFlag(),
+					}, Action: network.RelayStop},
+					{Name: "office", Usage: "Manage relay offices", Commands: []*cli.Command{
+						{Name: "add", Usage: "Create an office", ArgsUsage: "<name>", Flags: []cli.Flag{relayStateFlag()}, Action: network.RelayOfficeAdd},
+						{Name: "remove", Usage: "Remove an office and revoke its invitations", ArgsUsage: "<name>", Flags: []cli.Flag{relayStateFlag()}, Action: network.RelayOfficeRemove},
+						{Name: "list", Usage: "List offices and their member counts", Flags: []cli.Flag{relayStateFlag()}, Action: network.RelayOfficeList},
+					}},
+					{Name: "invite", Usage: "Create a one-time relay invitation", Flags: networkTLSFlags(relayStateFlag(),
+						&cli.StringFlag{Name: "office", Usage: "Enroll the instance in this office"}), Action: network.RelayInvite},
+					{Name: "status", Usage: "Show relay identity and process status", Flags: []cli.Flag{relayStateFlag()}, Action: network.RelayStatus},
+				}},
+			{
+				Name: "team", Usage: "Share a team instance's mailbox across Git clones", Commands: []*cli.Command{
+					{Name: "init", Usage: "Enable the shared mailbox on the server checkout", Flags: []cli.Flag{
+						&cli.StringFlag{Name: "listen", Usage: "Team API listen address (default 127.0.0.1:8435)"},
+						&cli.StringFlag{Name: "endpoint", Usage: "Team API HTTPS origin reachable by member devices"},
+					}, Action: network.TeamInit},
+					{Name: "start", Usage: "Start the shared mailbox API in the background", Flags: []cli.Flag{
+						&cli.BoolFlag{Name: "foreground", Usage: "Keep the process in the foreground"},
+					}, Action: network.TeamStart},
+					{Name: "stop", Usage: "Stop this checkout's shared mailbox API", Action: network.TeamStop},
+					{Name: "serve", Usage: "Run the shared mailbox HTTPS API", Action: network.TeamServe},
+					{Name: "invite", Usage: "Invite a new member with a one-time link", ArgsUsage: "<name>", Action: network.TeamInvite},
+					{Name: "invite-device", Usage: "Invite another device for an existing member", ArgsUsage: "<member-id>", Action: network.TeamInviteDevice},
+					{Name: "join", Usage: "Enroll this clone with a team invitation", ArgsUsage: "<invitation>", Action: network.TeamJoin},
+					{Name: "members", Usage: "List team members and, on the server, devices and publication status", Action: network.TeamMembers},
+					{Name: "publish", Usage: "Publish a member to connected relay peers", ArgsUsage: "<member-id>", Flags: []cli.Flag{
+						&cli.BoolFlag{Name: "off", Usage: "Remove the member from the external directory"},
+					}, Action: network.TeamPublish},
+					{Name: "admin", Usage: "Grant a member team assignment privileges", ArgsUsage: "<member-id>", Flags: []cli.Flag{
+						&cli.BoolFlag{Name: "off", Usage: "Remove team assignment privileges"},
+					}, Action: network.TeamAdmin},
+					{Name: "revoke", Usage: "Revoke a member or device", ArgsUsage: "<id>", Flags: []cli.Flag{
+						&cli.BoolFlag{Name: "device", Usage: "Revoke this device only"},
+					}, Action: network.TeamRevoke},
+				}},
+
+			{
 				Name: "message", Usage: "Send and review inter-instance messages",
 				Commands: []*cli.Command{
+					{Name: "sync", Usage: "Send queued messages and receive relay mail", Flags: networkTLSFlags(
+						&cli.BoolFlag{Name: "watch", Usage: "Keep synchronizing until stopped"}), Action: network.Sync},
 					{Name: "types", Usage: "List registered application message types", Action: network.Types},
 					{Name: "send", Usage: "Queue an application message", ArgsUsage: "<peer-id>", Flags: append(messagePayloadFlags(),
 						&cli.StringFlag{Name: "visibility", Usage: "Recipient's team visibility: general, assigned or private"},
@@ -198,7 +204,7 @@ func pairFlags() []cli.Flag {
 }
 
 func relayStateFlag() cli.Flag {
-	return &cli.StringFlag{Name: "state-dir", Value: ".vaibe-relay", Usage: "Coordinator state directory"}
+	return &cli.StringFlag{Name: "state-dir", Value: ".vaibe/var/relay", Usage: "Relay state directory"}
 }
 
 func messagePayloadFlags() []cli.Flag {

@@ -6,24 +6,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/urfave/cli/v3"
 )
 
 func RelayStart(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
-		return errors.New("usage: vaibe network relay start [--foreground]")
+		return errors.New("usage: vaibe relay start [--foreground]")
 	}
-	dir, err := filepath.Abs(cmd.String("state-dir"))
+	dir, err := relayDirectory(cmd)
 	if err != nil {
 		return err
 	}
 	if cmd.String("config") == "" {
-		if _, err := loadCoordinator(dir); err != nil {
-			return fmt.Errorf("initialize the coordinator first: %w", err)
+		if _, err := loadRelay(dir); err != nil {
+			return fmt.Errorf("initialize the relay first: %w", err)
 		}
 	}
-	path := filepath.Join(dir, "process.json")
+	path := filepath.Join(dir, "process.yaml")
 	if cmd.Bool("foreground") {
 		return runDaemon(ctx, path, func(ctx context.Context, ready func() error) error {
 			return relayServe(ctx, cmd, ready)
@@ -32,7 +33,7 @@ func RelayStart(ctx context.Context, cmd *cli.Command) error {
 	if err := privateDirectory(dir); err != nil {
 		return err
 	}
-	unlock, err := lockRelayProcess(dir)
+	unlock, err := lockProcess(filepath.Join(dir, ".process.lock"))
 	if err != nil {
 		return err
 	}
@@ -41,32 +42,60 @@ func RelayStart(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return launchDaemon(ctx, cmd, workdir, path, filepath.Join(dir, "relay.log"), "Coordinator",
-		[]string{"network", "relay", "start", "--foreground"}, "listen", "state-dir", "config", "tls-cert", "tls-key", "tls-ca")
+	return launchDaemon(ctx, cmd, workdir, path, filepath.Join(dir, "relay.log"), "Relay",
+		[]string{"relay", "start", "--foreground", "--state-dir", dir}, "listen", "config", "tls-cert", "tls-key", "tls-ca")
 }
 
 func RelayStop(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
-		return errors.New("usage: vaibe network relay stop")
+		return errors.New("usage: vaibe relay stop")
 	}
-	dir, err := filepath.Abs(cmd.String("state-dir"))
+	dir, err := relayDirectory(cmd)
 	if err != nil {
 		return err
 	}
-	unlock, err := lockRelayProcess(dir)
+	unlock, err := lockProcess(filepath.Join(dir, ".process.lock"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if unlock != nil {
 		defer unlock()
 	}
-	return stopDaemon(ctx, cmd.Writer, filepath.Join(dir, "process.json"), "Coordinator")
+	return stopDaemon(ctx, cmd.Writer, filepath.Join(dir, "process.yaml"), "Relay")
 }
 
-func lockRelayProcess(dir string) (func(), error) {
-	path := filepath.Join(dir, ".process.lock")
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return nil, fmt.Errorf("lock coordinator lifecycle: %w", err)
+func relayDirectory(cmd *cli.Command) (string, error) {
+	dir := cmd.String("state-dir")
+	if !cmd.IsSet("state-dir") {
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+			if info, err := os.Stat(".vaibe-relay"); err == nil && info.IsDir() {
+				dir = ".vaibe-relay"
+			}
+		}
 	}
-	return func() { _ = os.Remove(path) }, nil
+	return filepath.Abs(dir)
+}
+
+func RelayStatus(ctx context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 0 {
+		return errors.New("usage: vaibe relay status")
+	}
+	dir, err := relayDirectory(cmd)
+	if err != nil {
+		return err
+	}
+	state, err := loadRelay(dir)
+	initialized := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	err = controlDaemon(ctx, filepath.Join(dir, "process.yaml"), "GET")
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+		return err
+	}
+	return writeJSON(cmd.Writer, struct {
+		relayConfig
+		Initialized bool `json:"initialized"`
+		Running     bool `json:"running"`
+	}{relayConfig: state, Initialized: initialized, Running: err == nil})
 }

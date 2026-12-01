@@ -49,11 +49,11 @@ func TestRelayInvitationBindsOneMemberAndItsKeys(t *testing.T) {
 	}
 	defer store.Close()
 	ctx := t.Context()
-	if err := store.CreateIsolation(ctx, "team"); err != nil {
+	if err := store.AddOffice(ctx, "team"); err != nil {
 		t.Fatal(err)
 	}
 	member := RelayMember{ID: "alice", SigningKey: "original-key", Fingerprint: "original-certificate"}
-	if err := store.Invite(ctx, "unknown", "bad-link", time.Now().Add(time.Minute)); !errors.Is(err, ErrRelayIsolationNotFound) {
+	if err := store.Invite(ctx, "unknown", "bad-link", time.Now().Add(time.Minute)); !errors.Is(err, ErrRelayOfficeNotFound) {
 		t.Fatalf("invite to unknown isolation = %v", err)
 	}
 	if err := store.Invite(ctx, "team", "link", time.Now().Add(time.Minute)); err != nil {
@@ -108,7 +108,7 @@ func TestOverlappingIsolationsOnlyAllowDirectCommonMembership(t *testing.T) {
 			ctx := t.Context()
 			expires := time.Now().Add(time.Hour)
 			for group, members := range test.groups {
-				if err := store.CreateIsolation(ctx, group); err != nil {
+				if err := store.AddOffice(ctx, group); err != nil {
 					t.Fatal(err)
 				}
 				for _, id := range members {
@@ -175,7 +175,7 @@ func TestOverlappingIsolationsOnlyAllowDirectCommonMembership(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			groups, err := store.Isolations(ctx)
+			groups, err := store.Offices(ctx)
 			if err != nil || len(groups) != len(test.groups) {
 				t.Fatalf("isolations = %+v, %v", groups, err)
 			}
@@ -220,10 +220,10 @@ func TestUnscopedRelayClosesWhenFirstIsolationIsCreated(t *testing.T) {
 	if err := store.Invite(ctx, "", "pending", expires); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateIsolation(ctx, "team"); err != nil {
+	if err := store.AddOffice(ctx, "team"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Invite(ctx, "", "new", expires); !errors.Is(err, ErrRelayIsolationRequired) {
+	if err := store.Invite(ctx, "", "new", expires); !errors.Is(err, ErrRelayOfficeRequired) {
 		t.Fatalf("open invite = %v", err)
 	}
 	if err := store.Join(ctx, "pending", RelayMember{ID: "outsider", SigningKey: "unknown", Fingerprint: "unknown"}); !errors.Is(err, ErrRelayInvitationUnavailable) {
@@ -234,5 +234,52 @@ func TestUnscopedRelayClosesWhenFirstIsolationIsCreated(t *testing.T) {
 	}
 	if messages, err := mailbox.Mailbox(ctx, "bob"); err != nil || len(messages) != 0 {
 		t.Fatalf("isolation still reveals messages: %+v, %v", messages, err)
+	}
+}
+
+func TestRemovingLastOfficeKeepsRelayClosed(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenRelayStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	ctx := t.Context()
+	expires := time.Now().Add(time.Hour)
+	if err := store.AddOffice(ctx, "studio"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"alice", "bob"} {
+		if err := store.Invite(ctx, "studio", id, expires); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Join(ctx, id, RelayMember{ID: id, SigningKey: id, Fingerprint: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Invite(ctx, "studio", "unused", expires); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveOffice(ctx, "studio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenRelayStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, active, err := store.Member(ctx, "alice"); err != nil || active {
+		t.Fatalf("former office member is active: %v, %v", active, err)
+	}
+	if err := store.Invite(ctx, "", "open", expires); !errors.Is(err, ErrRelayOfficeRequired) {
+		t.Fatalf("open enrollment after removing the last office: %v", err)
+	}
+	if err := store.AddOffice(ctx, "studio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Join(ctx, "unused", RelayMember{ID: "charlie"}); !errors.Is(err, ErrRelayInvitationUnavailable) {
+		t.Fatalf("invitation survived removal and re-creation: %v", err)
 	}
 }

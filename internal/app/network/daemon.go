@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,12 +23,12 @@ import (
 )
 
 type daemonState struct {
-	Address string `json:"address"`
-	Token   string `json:"token"`
+	Address string `json:"address" yaml:"address"`
+	Token   string `json:"token" yaml:"token"`
 }
 
 func daemonStatePath(root string) string {
-	return filepath.Join(root, repository.NetworkDirectory, "process.json")
+	return filepath.Join(root, repository.NetworkDirectory, "process.yaml")
 }
 
 func daemonLogPath(root string) string {
@@ -43,6 +44,12 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	path, log := daemonStatePath(root), daemonLogPath(root)
+	if cmd.String("listen") != "" && controlDaemon(ctx, path, http.MethodGet) == nil {
+		return errors.New("stop the network before changing its listen address")
+	}
+	if _, err := ensureStandaloneNetwork(root, cmd.String("listen")); err != nil {
+		return err
+	}
 	if cmd.Bool("foreground") {
 		return runDaemon(ctx, path, func(ctx context.Context, ready func() error) error {
 			return runNetwork(ctx, cmd, ready)
@@ -58,7 +65,7 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	// Serialize parent launch requests until the child reports readiness.
-	unlock, err := (repository.Instances{}).Lock(root)
+	unlock, err := lockProcess(filepath.Join(filepath.Dir(path), ".process.lock"))
 	if err != nil {
 		return err
 	}
@@ -153,7 +160,7 @@ func runDaemon(ctx context.Context, path string, run func(context.Context, func(
 			return err
 		}
 		state = daemonState{Address: listener.Addr().String(), Token: base64.RawURLEncoding.EncodeToString(randBytes())}
-		if err := writePrivateJSON(path, state); err != nil {
+		if err := repository.WriteNetworkState(path, "NetworkProcess", state); err != nil {
 			listener.Close()
 			return err
 		}
@@ -187,7 +194,12 @@ func Stop(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	path := daemonStatePath(root)
-	unlock, err := (repository.Instances{}).Lock(root)
+	if _, err := os.Stat(activeProcessPath(path)); errors.Is(err, os.ErrNotExist) {
+		if _, err := ensureStandaloneNetwork(root, ""); err != nil {
+			return err
+		}
+	}
+	unlock, err := lockProcess(filepath.Join(filepath.Dir(path), ".process.lock"))
 	if err != nil {
 		return err
 	}
@@ -196,6 +208,7 @@ func Stop(ctx context.Context, cmd *cli.Command) error {
 }
 
 func stopDaemon(ctx context.Context, output io.Writer, path, label string) error {
+	path = activeProcessPath(path)
 	err := controlDaemon(ctx, path, http.MethodPost)
 	if errors.Is(err, os.ErrNotExist) {
 		_, err = fmt.Fprintf(output, "%s is already stopped.\n", label)
@@ -227,13 +240,18 @@ func stopDaemon(ctx context.Context, output io.Writer, path, label string) error
 
 func readDaemonState(path string) (daemonState, error) {
 	var state daemonState
-	data, err := os.ReadFile(path)
-	if err != nil {
+	if filepath.Ext(path) == ".json" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return state, err
+		}
+		if err := json.Unmarshal(data, &state); err != nil {
+			return state, err
+		}
+	} else if err := repository.ReadNetworkState(path, "NetworkProcess", &state); err != nil {
 		return state, err
 	}
-	if err := json.Unmarshal(data, &state); err != nil {
-		return state, err
-	}
+
 	host, _, err := net.SplitHostPort(state.Address)
 	if err != nil || host != "127.0.0.1" || !validToken(state.Token) {
 		return state, errors.New("invalid local network process state")
@@ -241,8 +259,27 @@ func readDaemonState(path string) (daemonState, error) {
 	return state, nil
 }
 
+func activeProcessPath(path string) string {
+	if filepath.Ext(path) == ".yaml" {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			legacy := strings.TrimSuffix(path, ".yaml") + ".json"
+			if _, err := os.Lstat(legacy); err == nil {
+				return legacy
+			}
+		}
+	}
+	return path
+}
+
+func lockProcess(path string) (func(), error) {
+	if err := os.Mkdir(path, 0o700); err != nil {
+		return nil, fmt.Errorf("lock process lifecycle: %w", err)
+	}
+	return func() { _ = os.Remove(path) }, nil
+}
+
 func controlDaemon(ctx context.Context, path, method string) error {
-	state, err := readDaemonState(path)
+	state, err := readDaemonState(activeProcessPath(path))
 	if err != nil {
 		return err
 	}

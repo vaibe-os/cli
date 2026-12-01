@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -58,28 +59,76 @@ func Init(_ context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	repo := repository.Instances{}
-	unlock, err := repo.Lock(root)
+	identity, err := ensureStandaloneNetwork(root, address)
 	if err != nil {
 		return err
+	}
+	return printIdentity(cmd.Writer, identity)
+}
+
+func ensureStandaloneNetwork(root, address string) (driver.Identity, error) {
+	if address != "" {
+		if err := validateListen(address); err != nil {
+			return driver.Identity{}, err
+		}
+	}
+	client, err := teamClientAt(root)
+	if err != nil {
+		return driver.Identity{}, err
+	}
+	if client != nil {
+		return driver.Identity{}, errors.New("this clone uses the team server for network operations")
+	}
+	return ensureNetwork(root, address)
+}
+
+func ensureNetwork(root, address string) (driver.Identity, error) {
+	var identity driver.Identity
+	repo := repository.Instances{}
+	dir := filepath.Join(root, repository.NetworkDirectory)
+	path := filepath.Join(dir, "identity.yaml")
+	if address == "" {
+		config, err := repo.Network(root)
+		if err != nil {
+			return identity, err
+		}
+		required, err := repo.NetworkMigrationNeeded(root)
+		if err != nil {
+			return identity, err
+		}
+		if config != nil && config.ID != "" && !required {
+			err := repository.ReadNetworkState(path, "NetworkIdentity", &identity)
+			if err == nil && localTLSExists(dir) {
+				if config.ID != identity.ID {
+					return identity, errors.New("network ID does not match local keys")
+				}
+				_, _, err := identity.PublicKeys()
+				return identity, err
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return identity, err
+			}
+		}
+	}
+	unlock, err := repo.Lock(root)
+	if err != nil {
+		return identity, err
 	}
 	defer unlock()
 	config, err := repo.Network(root)
 	if err != nil {
-		return err
+		return identity, err
 	}
 	if err := repo.IgnoreNetwork(root); err != nil {
-		return err
+		return identity, err
 	}
-	dir := filepath.Join(root, repository.NetworkDirectory)
 	if err := privateDirectory(dir); err != nil {
-		return err
+		return identity, err
 	}
-	path := filepath.Join(dir, "identity.json")
-	identity, err := readIdentity(path)
+	identity, err = readIdentity(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if config != nil && config.ID != "" {
-			return errors.New("network is configured but local keys are missing; restore identity.json")
+			return identity, errors.New("network is configured but local keys are missing; restore .vaibe/var/network/identity.yaml or join the team from a clone")
 		}
 		identity, err = driver.NewIdentity()
 		if err == nil {
@@ -87,23 +136,36 @@ func Init(_ context.Context, cmd *cli.Command) error {
 		}
 	}
 	if err != nil {
-		return err
+		return identity, err
 	}
 	if _, _, err := identity.PublicKeys(); err != nil {
-		return err
+		return identity, err
+	}
+	if config != nil && config.ID != "" && config.ID != identity.ID {
+		return identity, errors.New("network ID does not match local keys")
 	}
 	if err := driver.CreateLocalTLS(dir, identity.ID); err != nil {
-		return err
+		return identity, err
 	}
 	if err := repo.EnableNetwork(root, identity.ID); err != nil {
-		return err
+		return identity, err
+	}
+	if err := repo.MigrateNetwork(root); err != nil {
+		return identity, err
 	}
 	if address != "" {
-		if err := repo.SetNetworkListen(root, address); err != nil {
-			return err
+		err = repo.SetNetworkListen(root, address)
+	}
+	return identity, err
+}
+
+func localTLSExists(dir string) bool {
+	for _, name := range []string{"tls.crt", "tls.key", "ca.crt"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			return false
 		}
 	}
-	return printIdentity(cmd.Writer, identity)
+	return true
 }
 
 func Status(ctx context.Context, cmd *cli.Command) error {
@@ -121,20 +183,11 @@ func Status(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	config, err := (repository.Instances{}).Network(root)
+	identity, err := ensureNetwork(root, "")
 	if err != nil {
 		return err
 	}
-	if config == nil {
-		return writeJSON(cmd.Writer, map[string]bool{"enabled": false})
-	}
-	identity, err := readIdentity(filepath.Join(root, repository.NetworkDirectory, "identity.json"))
-	if err != nil {
-		return err
-	}
-	if config.ID != identity.ID {
-		return errors.New("network ID does not match local keys")
-	}
+
 	return printIdentity(cmd.Writer, identity)
 }
 
@@ -153,6 +206,9 @@ func openRuntime() (*runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := ensureStandaloneNetwork(root, ""); err != nil {
+		return nil, err
+	}
 	return openRuntimeAt(root)
 }
 
@@ -165,7 +221,7 @@ func openRuntimeAt(root string) (*runtime, error) {
 		return nil, errors.New("network is not initialized; run vaibe network init")
 	}
 	dir := filepath.Join(root, repository.NetworkDirectory)
-	identity, err := readIdentity(filepath.Join(dir, "identity.json"))
+	identity, err := readIdentity(filepath.Join(dir, "identity.yaml"))
 	if err != nil {
 		return nil, err
 	}
@@ -182,9 +238,13 @@ func openRuntimeAt(root string) (*runtime, error) {
 			return nil, fmt.Errorf("relay_url: %w", err)
 		}
 	}
-	if (config.RelayID != "" || config.RelayFingerprint != "") &&
+	if (config.RelayFingerprint != "" || (relay != "" && config.RelayID != "")) &&
 		(relay == "" || !driver.ValidID(config.RelayID) || !driver.ValidFingerprint(config.RelayFingerprint)) {
-		return nil, errors.New("relay_id and relay_fingerprint require a configured coordinator")
+		return nil, errors.New("local relay settings require a matching relay ID and TLS fingerprint")
+	}
+	relayID := config.RelayID
+	if relay == "" {
+		relayID = ""
 	}
 	peers := make(map[string]usecase.PeerKeys)
 	routes := make(map[string]driver.Destination)
@@ -194,14 +254,17 @@ func openRuntimeAt(root string) (*runtime, error) {
 		if !driver.ValidID(id) || id == config.ID {
 			return nil, fmt.Errorf("invalid peer ID %q", id)
 		}
+		if peer.SigningKey == "" && peer.EncryptionKey == "" {
+			continue
+		}
 		if err := driver.ValidateKeys(peer.SigningKey, peer.EncryptionKey); err != nil {
 			return nil, fmt.Errorf("peer %s: %w", id, err)
 		}
 		if peer.Fingerprint != "" && !driver.ValidFingerprint(peer.Fingerprint) {
 			return nil, fmt.Errorf("invalid TLS fingerprint for direct peer %s", id)
 		}
-		if config.RelayID != "" && peer.ViaRelay {
-			// A managed coordinator decides which relay peers are currently visible.
+		if relayID != "" && peer.ViaRelay {
+			// A managed relay decides which relay peers are currently visible.
 			continue
 		}
 		directory[id] = peer
@@ -223,8 +286,8 @@ func openRuntimeAt(root string) (*runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	if config.RelayID != "" {
-		discovered, err := store.RelayPeers(context.Background(), config.RelayID)
+	if relayID != "" {
+		discovered, err := store.RelayPeers(context.Background(), relayID)
 		if err != nil {
 			store.Close()
 			return nil, err
@@ -262,7 +325,7 @@ func openRuntimeAt(root string) (*runtime, error) {
 		},
 	}
 	return &runtime{root: root, service: service, store: store, routes: routes, relay: relay,
-		relayID: config.RelayID, relayFingerprint: config.RelayFingerprint, listen: config.Listen, identity: identity, peerDirectory: directory, peerMembers: members}, nil
+		relayID: relayID, relayFingerprint: config.RelayFingerprint, listen: config.Listen, identity: identity, peerDirectory: directory, peerMembers: members}, nil
 }
 
 func privateDirectory(dir string) error {
@@ -281,30 +344,12 @@ func privateDirectory(dir string) error {
 
 func readIdentity(filename string) (driver.Identity, error) {
 	var identity driver.Identity
-	info, err := os.Lstat(filename)
-	if err != nil {
-		return identity, err
-	}
-	if !info.Mode().IsRegular() {
-		return identity, errors.New("network identity must be a regular file")
-	}
-	data, err := os.ReadFile(filename)
-	if err == nil {
-		err = json.Unmarshal(data, &identity)
-	}
+	err := repository.ReadLegacyNetworkState(filename, "NetworkIdentity", strings.TrimSuffix(filename, ".yaml")+".json", &identity)
 	return identity, err
 }
 
 func saveIdentity(filename string, identity driver.Identity) error {
-	file, err := os.CreateTemp(filepath.Dir(filename), ".identity-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if err := errors.Join(json.NewEncoder(file).Encode(identity), file.Close()); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), filename)
+	return repository.WriteNetworkState(filename, "NetworkIdentity", identity)
 }
 
 func tlsFiles(cmd *cli.Command) driver.TLSFiles {
@@ -346,7 +391,11 @@ func runNetwork(ctx context.Context, cmd *cli.Command, ready func() error) error
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network start [options]")
 	}
-	instance, err := openRuntime()
+	root, err := instanceRoot()
+	if err != nil {
+		return err
+	}
+	instance, err := openRuntimeAt(root)
 	if err != nil {
 		return err
 	}
@@ -355,21 +404,7 @@ func runNetwork(ctx context.Context, cmd *cli.Command, ready func() error) error
 	if err != nil {
 		return err
 	}
-	if instance.relay != "" && cmd.String("listen") == "" {
-		direct := false
-		for _, route := range instance.routes {
-			direct = direct || !route.ViaRelay
-		}
-		if !direct {
-			fmt.Fprintln(cmd.Writer, "Synchronizing through the relay every 5 seconds.")
-			if ready != nil {
-				if err := ready(); err != nil {
-					return err
-				}
-			}
-			return instance.sync(ctx, cmd, config, true)
-		}
-	}
+
 	address := instance.listenAddress(cmd.String("listen"))
 	fmt.Fprintf(cmd.Writer, "Receiving direct messages on %s and synchronizing every 5 seconds.\n", address)
 	ctx, cancel := context.WithCancel(ctx)
@@ -384,7 +419,14 @@ func Serve(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network serve [options]")
 	}
-	instance, err := openRuntime()
+	root, err := instanceRoot()
+	if err != nil {
+		return err
+	}
+	if _, err := ensureStandaloneNetwork(root, cmd.String("listen")); err != nil {
+		return err
+	}
+	instance, err := openRuntimeAt(root)
 	if err != nil {
 		return err
 	}
@@ -425,7 +467,7 @@ func (instance *runtime) serve(ctx context.Context, address string, config *tls.
 
 func Sync(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
-		return errors.New("usage: vaibe network sync [--watch] [TLS options]")
+		return errors.New("usage: vaibe message sync [--watch] [TLS options]")
 	}
 	instance, err := openRuntime()
 	if err != nil {
@@ -509,20 +551,29 @@ func (instance *runtime) sync(ctx context.Context, cmd *cli.Command, config *tls
 
 func RelayServe(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
-		return errors.New("usage: vaibe network relay serve [options]")
+		return errors.New("usage: vaibe relay serve [options]")
 	}
-	return relayServe(ctx, cmd, nil)
+	dir, err := relayDirectory(cmd)
+	if err != nil {
+		return err
+	}
+	if err := privateDirectory(dir); err != nil {
+		return err
+	}
+	return runDaemon(ctx, filepath.Join(dir, "process.yaml"), func(ctx context.Context, ready func() error) error {
+		return relayServe(ctx, cmd, ready)
+	})
 }
 
 func relayServe(ctx context.Context, cmd *cli.Command, ready func() error) error {
-	path, err := filepath.Abs(cmd.String("state-dir"))
+	path, err := relayDirectory(cmd)
 	if err != nil {
 		return err
 	}
 	if cmd.String("config") == "" {
 		return serveManagedRelay(ctx, cmd, path, ready)
 	}
-	if _, err := os.Lstat(filepath.Join(path, "coordinator.json")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := loadRelay(path); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
 			return err
 		}

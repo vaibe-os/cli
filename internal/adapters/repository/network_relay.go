@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS relay_members (
 	id TEXT PRIMARY KEY, signing_key TEXT NOT NULL, fingerprint TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS relay_isolations (name TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS relay_office_policy (enabled INTEGER PRIMARY KEY CHECK(enabled=1));
+INSERT OR IGNORE INTO relay_office_policy SELECT 1 WHERE EXISTS (SELECT 1 FROM relay_isolations);
 CREATE TABLE IF NOT EXISTS relay_member_profiles (
 	id TEXT PRIMARY KEY, name TEXT NOT NULL, summary TEXT NOT NULL, encryption_key TEXT NOT NULL
 );
@@ -50,8 +52,8 @@ func OpenRelayStore(directory string) (*RelayStore, error) {
 func (relay *RelayStore) Close() error { return relay.db.Close() }
 
 var ErrRelayInvitationUnavailable = errors.New("relay invitation is invalid, expired or already used")
-var ErrRelayIsolationNotFound = errors.New("relay isolation does not exist")
-var ErrRelayIsolationRequired = errors.New("specify an isolation for this coordinator")
+var ErrRelayOfficeNotFound = errors.New("relay office does not exist")
+var ErrRelayOfficeRequired = errors.New("specify an office for this relay")
 
 type RelayMember struct {
 	ID          string
@@ -59,47 +61,81 @@ type RelayMember struct {
 	Fingerprint string
 }
 
-func (relay *RelayStore) CreateIsolation(ctx context.Context, name string) error {
-	_, err := relay.db.ExecContext(ctx, "INSERT INTO relay_isolations(name) VALUES(?) ON CONFLICT(name) DO NOTHING", name)
-	return err
+func (relay *RelayStore) AddOffice(ctx context.Context, name string) error {
+	tx, err := relay.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO relay_office_policy VALUES(1)"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO relay_isolations VALUES(?)", name); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-type RelayIsolation struct {
+func (relay *RelayStore) RemoveOffice(ctx context.Context, name string) error {
+	tx, err := relay.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "DELETE FROM relay_isolations WHERE name=?", name)
+	if err != nil {
+		return err
+	}
+	if removed, err := result.RowsAffected(); err != nil {
+		return err
+	} else if removed == 0 {
+		return ErrRelayOfficeNotFound
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM relay_isolation_members WHERE isolation=?", name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM relay_isolation_invites WHERE isolation=?", name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type RelayOffice struct {
 	Name    string `json:"name"`
 	Members int    `json:"members"`
 }
 
-func (relay *RelayStore) Isolations(ctx context.Context) ([]RelayIsolation, error) {
+func (relay *RelayStore) Offices(ctx context.Context) ([]RelayOffice, error) {
 	rows, err := relay.db.QueryContext(ctx, `SELECT i.name,count(m.member_id) FROM relay_isolations i
 		LEFT JOIN relay_isolation_members m ON m.isolation=i.name GROUP BY i.name ORDER BY i.name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	isolations := []RelayIsolation{}
+	offices := []RelayOffice{}
 	for rows.Next() {
-		var isolation RelayIsolation
-		if err := rows.Scan(&isolation.Name, &isolation.Members); err != nil {
+		var office RelayOffice
+		if err := rows.Scan(&office.Name, &office.Members); err != nil {
 			return nil, err
 		}
-		isolations = append(isolations, isolation)
+		offices = append(offices, office)
 	}
-	return isolations, rows.Err()
+	return offices, rows.Err()
 }
 
 func (relay *RelayStore) Invite(ctx context.Context, isolation, digest string, expires time.Time) error {
 	result, err := relay.db.ExecContext(ctx, `INSERT INTO relay_isolation_invites(digest,isolation,expires)
 		SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM relay_isolations WHERE name=?)
-		OR (?='' AND NOT EXISTS (SELECT 1 FROM relay_isolations))`, digest, isolation, expires.Unix(), isolation, isolation)
+		OR (?='' AND NOT EXISTS (SELECT 1 FROM relay_office_policy))`, digest, isolation, expires.Unix(), isolation, isolation)
 	if err != nil {
 		return err
 	}
 	count, err := result.RowsAffected()
 	if err == nil && count != 1 {
 		if isolation == "" {
-			return ErrRelayIsolationRequired
+			return ErrRelayOfficeRequired
 		}
-		return ErrRelayIsolationNotFound
+		return ErrRelayOfficeNotFound
 	}
 	return err
 }
@@ -112,7 +148,7 @@ func (relay *RelayStore) Join(ctx context.Context, digest string, member RelayMe
 	defer tx.Rollback()
 	var isolation, claimed string
 	err = tx.QueryRowContext(ctx, `SELECT isolation,member_id FROM relay_isolation_invites WHERE digest=? AND expires>?
-		AND (isolation<>'' OR NOT EXISTS (SELECT 1 FROM relay_isolations))`, digest, time.Now().Unix()).Scan(&isolation, &claimed)
+		AND (isolation<>'' OR NOT EXISTS (SELECT 1 FROM relay_office_policy))`, digest, time.Now().Unix()).Scan(&isolation, &claimed)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && claimed != "" && claimed != member.ID) {
 		return ErrRelayInvitationUnavailable
 	}
@@ -148,7 +184,7 @@ func (relay *RelayStore) Join(ctx context.Context, digest string, member RelayMe
 func (relay *RelayStore) Member(ctx context.Context, id string) (RelayMember, bool, error) {
 	member := RelayMember{ID: id}
 	err := relay.db.QueryRowContext(ctx, `SELECT signing_key,fingerprint FROM relay_members
-		WHERE id=? AND (NOT EXISTS (SELECT 1 FROM relay_isolations)
+		WHERE id=? AND (NOT EXISTS (SELECT 1 FROM relay_office_policy)
 			OR EXISTS (SELECT 1 FROM relay_isolation_members WHERE member_id=relay_members.id))`, id).
 		Scan(&member.SigningKey, &member.Fingerprint)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -161,7 +197,7 @@ func (relay *RelayStore) Put(ctx context.Context, packet entity.Envelope, wire, 
 	return relay.put(ctx, packet, wire, digest, false)
 }
 
-const isolationJoin = `((NOT EXISTS (SELECT 1 FROM relay_isolations)
+const isolationJoin = `((NOT EXISTS (SELECT 1 FROM relay_office_policy)
 	AND EXISTS (SELECT 1 FROM relay_members WHERE id=%[1]s)
 	AND EXISTS (SELECT 1 FROM relay_members WHERE id=%[2]s))
 	OR EXISTS (SELECT 1 FROM relay_isolation_members a
@@ -180,7 +216,7 @@ func (relay *RelayStore) PublishPeer(ctx context.Context, profile entity.RelayPe
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `INSERT INTO relay_member_profiles(id,name,summary,encryption_key)
 		SELECT id,?,?,? FROM relay_members WHERE id=? AND signing_key=?
-		AND (NOT EXISTS (SELECT 1 FROM relay_isolations)
+		AND (NOT EXISTS (SELECT 1 FROM relay_office_policy)
 		  OR EXISTS (SELECT 1 FROM relay_isolation_members WHERE member_id=relay_members.id))
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name,summary=excluded.summary
 		WHERE relay_member_profiles.encryption_key=excluded.encryption_key`,

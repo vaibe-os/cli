@@ -11,165 +11,129 @@ On Alice, choose an address Bob can reach. On the same computer, give each
 instance a different loopback port.
 
 ```sh
-vaibe network init --listen 127.0.0.1:18433
-vaibe network start
+vaibe network start --listen 127.0.0.1:18433
 vaibe network invite
 ```
 
-Send the printed invitation to Bob privately. Bob runs these commands in
-his instance.
+Send the printed invitation to Bob privately. In Bob's instance:
 
 ```sh
-vaibe network init --listen 127.0.0.1:18434
-vaibe network start
+vaibe network start --listen 127.0.0.1:18434
 vaibe network join 'VAIBE_INVITATION_LINK'
 ```
 
-`vaibe network peers` shows the new peer on each side. Invitations expire
-after 15 minutes. A link can enroll one peer, and that peer can retry the same
-enrollment until the link expires. The invitation includes Alice's certificate
-fingerprint. The two instances verify and save each other's certificate
-fingerprints, message keys, addresses, names, and summaries during pairing.
+The first network command initializes each instance. `vaibe network peers`
+shows the paired instance on both sides. A link expires after 15 minutes and
+can enroll one peer, which can retry the same enrollment until expiration.
 
-On different hosts, use reachable LAN or VPN addresses in `network init --listen`.
-When an instance listens on a wildcard address or advertises a different
-address, pass its reachable HTTPS origin with `network invite --endpoint` or
-`network join --endpoint`. Reinitialize the listener's address before starting
-it if its bind address changes.
+On different hosts, use reachable LAN or VPN addresses. When an instance
+binds to a wildcard address or advertises a different origin, pass its
+reachable HTTPS origin to `network invite --endpoint` or
+`network join --endpoint`. Both instances save each other's trust data in
+their local network state during pairing.
 
-## Configure peers manually
+## Connect instances through a relay
 
-Run `vaibe network init` in each instance. Exchange the UUID, `signing_key`, and
-`encryption_key` from `vaibe network status` over a trusted channel. Add the peer
-to `vaibe.yaml` with its direct HTTPS address.
-
-```yaml
-summary: Team workspace for product development.
-repository: https://github.com/example/team-workspace
-network:
-  id: 743d8164-7365-4e51-84e3-6dd017d41c5b
-  listen: 127.0.0.1:8433
-  peers:
-    55ea30d1-bcc7-4921-b4cc-71245c203990:
-      signing_key: REPLACE_WITH_PEER_SIGNING_KEY
-      encryption_key: REPLACE_WITH_PEER_AGE_RECIPIENT
-      endpoint: https://development.internal:8433
-```
-
-Both peers need entries for each other so that replies and confirmations can
-travel in the reverse direction. Restart the network processes after changing
-the peer configuration. Keep a single active workspace per network UUID. Back
-up the identity and SQLite state together and restrict access to the backup.
-
-Issue TLS certificates from a CA trusted by the participants. Node
-certificates must have the URI SAN `urn:vaibe:instance:<uuid>` and client
-authentication usage. A direct listener needs server authentication usage and
-a DNS or IP SAN matching its URL too. A relay server certificate only needs
-server authentication usage and the SAN matching its URL. For an instance,
-save its certificate, its private key, and the trusted CA certificate as
-`tls.crt`, `tls.key`, and `ca.crt` in `.vaibe/var/network/`. Supply other paths
-via `VAIBE_TLS_CERT`, `VAIBE_TLS_KEY`, and `VAIBE_TLS_CA` or the corresponding
-`--tls-cert`, `--tls-key`, and `--tls-ca` flags. A relay uses those flags or
-environment variables. Keep the CA signing key and TLS private keys outside
-version control.
-
-## Connect instances through a coordinator
-
-The coordinator uses its own directory and can run without an instance.
-In that directory, initialize it and start it in the background.
+The relay can run from a directory without a vAIbe-OS instance. In that
+directory:
 
 ```sh
-vaibe network relay init
-vaibe network relay isolation create team
-vaibe network relay start
+vaibe relay init
+vaibe relay office add team
+vaibe relay start
+vaibe relay status
+vaibe relay invite --office team
 ```
 
-Run `vaibe network relay invite team` once per instance. Share each printed link
-privately with its intended recipient. A link expires after 15 minutes
-and admits one instance to the named isolation. On different hosts, initialize the coordinator with
-a reachable LAN or VPN address using `--listen`. When binding to a wildcard
-or using a different public address, set its HTTPS origin with `--endpoint`.
-
-In each instance, run `vaibe network init` if needed and join with its own link:
+Create one invitation per instance and share each link privately. Use
+`relay init --listen <host:port> --endpoint <https-origin>` for a relay
+reachable over a LAN or VPN. In each instance:
 
 ```sh
-vaibe network relay join 'INVITATION_FROM_THE_COORDINATOR'
+vaibe network join 'VAIBE_INVITATION_LINK'
+vaibe network start
+vaibe network peers
 ```
 
-The coordinator provides the allowed peers and their public message keys when
-an instance joins and on each synchronization. Run `vaibe network peers` to
-see the local list. An already known peer's message keys stay pinned. Explicit
-direct routes keep their configuration. To switch such a peer, run
-`vaibe network relay route <peer-name>` on each side. Restore its saved direct
-route with `vaibe network relay route --direct <peer-name>`.
+Use a different `network start --listen <host:port>` for each instance on the
+same host. A running instance listens for direct connections while it
+synchronizes with the relay. The relay publishes the allowed peers on join
+and during synchronization. Previously pinned message keys stay pinned.
+Existing direct pairings and relay enrollment can coexist. An explicit direct
+pairing uses its direct route. A saved relay preference from an older
+configuration is preserved.
 
-Run `vaibe network start` in each instance. Restart an already running
-instance after switching between relay-only and direct networking.
-Relay-only instances make outbound connections. The coordinator keeps
-encrypted messages for offline recipients until they synchronize or the
-messages expire. Stop it with `vaibe network relay stop` in the same directory.
-The coordinator writes its background log to `.vaibe-relay/relay.log`.
-Use `vaibe network relay serve` to run the listener in the foreground.
+The relay holds encrypted messages for offline recipients until delivery or
+expiration. Use `vaibe relay stop` to stop it or `vaibe relay serve` to run it in
+the foreground. The default local state and background log live in
+`.vaibe/var/relay/`. Existing relays in `.vaibe-relay/` keep using that
+directory. Use `--state-dir <dir>` to select a directory explicitly.
 
-### Overlapping isolations
+### Overlapping offices
 
-The managed coordinator accepts a message only when its sender and recipient
-share at least one isolation. An isolation can contain any number of instances.
-An instance can join multiple isolations using separate invitation links.
+Instances can exchange messages through a relay when they share an office.
+An instance can join multiple offices using separate invitation links. For
+example, enroll A, B and C in `abc`, A and D in `ad`, and D and C in `dc`.
+D can exchange messages with A and C. B and D share no relay route.
 
-For example, create `abc`, `ad`, and `dc` and invite A, B, and C into `abc`,
-A and D into `ad`, and D and C into `dc`. A, B, and C can exchange messages
-with one another. D can exchange messages with A and C. B and D have no common
-isolation. Joining multiple isolations gives an instance access to its peers in
-those groups. The coordinator never combines those groups into a single group.
+`vaibe relay office list` shows office names and member counts.
+`vaibe relay office remove <name>` removes its membership and invalidates
+its invitations. Members keep access through other offices they still share.
+Mail queued on a route that is no longer allowed stays inaccessible while
+that route is closed.
 
-`vaibe network relay isolation list` shows isolation names and member counts
-from the coordinator directory. The peer lists sent to instances contain only
-members of their own shared isolations.
+On a relay that has never used offices, `vaibe relay invite` enrolls instances
+in one shared space. Adding the first office switches the relay to
+office-based access. Removing the last office leaves relay access closed
+until an office is added and instances are enrolled in it.
 
-On a coordinator without any isolation, run `vaibe network relay invite`
-without a name. All enrolled members can discover and message one another.
-Creating the first isolation closes this shared space. Issue new invitations
-into the desired groups. Previously enrolled identities and keys are retained.
+## Network state and upgrades
 
-## Run a topology
+The tracked `vaibe.yaml` contains the instance ID and declarations for the
+relay and explicitly configured peers. Public message keys, trust pins,
+private identity material, TLS files and listen settings are kept in the
+ignored `.vaibe/var/network/` directory. Back up that directory and the
+relay's state directory so you can restore identities and queued messages.
 
-| Topology | Configuration |
-| --- | --- |
-| Direct | Configure peer HTTPS origins and set `network.listen` on each host. Run `vaibe network start` in each instance for receiving and synchronization. |
-| Star | Run a coordinator and connect instances using its invitation links. |
-| Full mesh | Run the direct setup on each node. Configure both directions for every pair. |
+When upgrading, stop any older network and mailbox processes and the relay
+before restarting them with the updated CLI. The new CLI migrates existing
+network fields and local JSON configuration to YAML. On a shared instance,
+commit the sanitized `vaibe.yaml` from the server checkout and pull it into
+member clones. Keep each clone's local device state. Links issued before
+the upgrade can still be used until they expire.
 
-For a single manually administered CA-based relay group, list its members and
-their Ed25519 public keys in `relay.yaml`. Run
-`vaibe network relay serve --config relay.yaml --state-dir <dir>` with the TLS
-options under [Configure peers manually](#configure-peers-manually). Use a
-separate state directory for this mode.
-On each instance set `network.relay_url` and select `via_relay: true` for the
-appropriate peers.
+For direct and hybrid deployments, `vaibe network start` starts the direct
+listener and periodic message synchronization. Use `network stop` to stop
+the background process. Logs are in `.vaibe/var/network/network.log`.
+`vaibe network serve` runs the direct listener on its own. The default
+address is `127.0.0.1:8433`. Use `vaibe message sync` for one exchange pass or
+`vaibe message sync --watch` to keep synchronizing in the foreground.
 
-```yaml
-members:
-  743d8164-7365-4e51-84e3-6dd017d41c5b: REPLACE_WITH_FIRST_SIGNING_KEY
-  55ea30d1-bcc7-4921-b4cc-71245c203990: REPLACE_WITH_SECOND_SIGNING_KEY
-```
+### Manual CA-based setup
 
-Run `vaibe network start` to run the listener and synchronization in the
-background. Run `vaibe network stop` in the same instance to stop it. Logs are
-in `.vaibe/var/network/network.log`. Use `vaibe network start --foreground`
-under a service manager or to follow the output directly.
-`vaibe network serve` runs the direct listener on its own. The listener
-defaults to `127.0.0.1:8433` and `--listen` overrides `network.listen`.
-`vaibe network sync` performs a single pass for manual operation. A
-relay handles at most 1,000 waiting messages per recipient. Envelopes expire
-after seven days by default and are limited to 256 KiB. Track failures through
-sync stderr and message status. Before using a public relay, validate certificate
-revocation, rate limits, and queue backup restoration in the deployment.
+Use `--tls-cert`, `--tls-key` and `--tls-ca` or their matching
+`VAIBE_TLS_CERT`, `VAIBE_TLS_KEY` and `VAIBE_TLS_CA` environment variables
+to supply custom TLS material. Instance certificates need a URI SAN of
+`urn:vaibe:instance:<uuid>` and client authentication usage. A server
+certificate needs server authentication usage and a SAN matching its URL
+when clients use ordinary CA-based verification.
+
+A manual CA-based relay takes a separate state directory and a local YAML
+file mapping member UUIDs to Ed25519 public keys. Run
+`vaibe relay serve --config relay-members.yaml --state-dir <dir>` with the TLS
+options above. Declare each peer by ID in `vaibe.yaml` and store local
+`relay_url` and peer trust data in
+`.vaibe/var/network/settings.yaml` with `schema: {kind: NetworkSettings,
+version: 1.0}`, the instance `id`, and `via_relay: true` on each relay peer.
+Use the same local `peers` mapping for manual direct connections with
+`signing_key`, `encryption_key`, and an `endpoint` for each peer. Both
+participants need the other's public keys. Use invitations for managed
+relays and direct pairings.
 
 ## Share a team mailbox across Git clones
 
 Use a dedicated server checkout for the team instance. It runs one network
-identity through an up-to-date coordinator and a separate HTTPS mailbox API
+identity through an up-to-date relay and a separate HTTPS mailbox API
 for team members. Commit the team `vaibe.yaml` so clones have the same
 `network.id` and dependencies. Keep the network state and device credentials
 under the ignored `.vaibe/var/network/` directory. Back up the entire server
@@ -177,40 +141,41 @@ network directory, including `messages.db` and the team API TLS files. Mount
 the same persistent storage for both server processes.
 
 In the server checkout, initialize networking and join the existing
-coordinator if the team has yet to join. Then enable the mailbox API:
+relay if the team has yet to join. Then enable the mailbox API:
 
 ```sh
 vaibe network start
-vaibe network team init --listen 192.0.2.10:8435 --endpoint https://192.0.2.10:8435
-vaibe network team serve
+vaibe team init --listen 192.0.2.10:8435 --endpoint https://192.0.2.10:8435
+vaibe team start
 ```
 
 Replace the example address with the server's reachable LAN or VPN address.
-For a local test, use `vaibe network team init` with its loopback default.
-Run `team serve` in a dedicated terminal or supervise it with the server's
-service manager. Keep both services running for delivery and review.
+For a local test, use `vaibe team init` with its loopback default.
+Use `vaibe team stop` to stop the mailbox API, or `vaibe team serve` to run
+it in the foreground. Keep the network process and the mailbox API running
+for delivery and review.
 
-From the server checkout, run `vaibe network team invite "Alice"` and repeat
+From the server checkout, run `vaibe team invite "Alice"` and repeat
 with each member's name. Share each single-use link over a trusted channel
 within 15 minutes. In a clone of the team repository:
 
 ```sh
 vaibe package install
-vaibe network team join 'TEAM_INVITATION_LINK'
+vaibe team join 'TEAM_INVITATION_LINK'
 vaibe network status
 vaibe message inbox
 ```
 
 The invitation pins the server's TLS identity. Each checkout gets its own
-device credentials. Run `vaibe network team members` on the server to find
-member and device IDs. Use `vaibe network team invite-device <member-id>` to
+device credentials. Run `vaibe team members` on the server to find
+member and device IDs. Use `vaibe team invite-device <member-id>` to
 enroll another checkout for the same member. Use
-`vaibe network team revoke --device <device-id>` for a device, or
-`vaibe network team revoke <member-id>` for the whole membership.
+`vaibe team revoke --device <device-id>` for a device, or
+`vaibe team revoke <member-id>` for the whole membership.
 
-Run `vaibe network team publish <member-id>` on the server to make that
-member's ID and display name available to connected coordinator peers.
-Use `--off` to remove that entry. Coordinator isolations determine which peers
+Run `vaibe team publish <member-id>` on the server to make that
+member's ID and display name available to connected relay peers.
+Use `--off` to remove that entry. Relay offices determine which peers
 receive the directory. All outbound messages use the team's network identity.
 
 | Incoming audience | Who can see it | Who can claim it |
@@ -223,10 +188,10 @@ Senders use the default general audience or pass `--visibility assigned`
 or `--visibility private` with `--member <id>` from `vaibe network peers`.
 The assigned member can reassign an assigned message with
 `vaibe message assign --member <id> <message-id>`. The server operator and
-members granted `vaibe network team admin <member-id>` can also assign
+members granted `vaibe team admin <member-id>` can also assign
 unclaimed general messages. Private messages keep their original audience
 across replies and revocation. The server operator controls the underlying
-machine and can access its stored messages. The coordinator relays encrypted
+machine and can access its stored messages. The relay relays encrypted
 message bodies.
 
 In a clone, `message claim` returns a 15-minute device lease. Use the same

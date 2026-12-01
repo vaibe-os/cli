@@ -22,9 +22,9 @@ const protectedHeader = `{"alg":"Ed25519"}`
 var encoding = base64.RawURLEncoding
 
 type Identity struct {
-	ID               string `json:"id"`
-	SigningSeed      []byte `json:"signing_seed"`
-	EncryptionSecret string `json:"encryption_secret"`
+	ID               string `json:"id" yaml:"id"`
+	SigningSeed      []byte `json:"signing_seed" yaml:"signing_seed"`
+	EncryptionSecret string `json:"encryption_secret" yaml:"encryption_secret"`
 }
 
 func NewIdentity() (Identity, error) {

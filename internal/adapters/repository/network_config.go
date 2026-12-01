@@ -23,60 +23,31 @@ type NetworkPeer struct {
 	Fingerprint   string `yaml:"tls_fingerprint,omitempty"`
 }
 
-func (Instances) SetNetworkListen(root, address string) error {
-	document, _, err := readInstance(root)
+func (repo Instances) SetNetworkListen(root, address string) error {
+	config, err := repo.Network(root)
 	if err != nil {
 		return err
 	}
-	mapping := document.Content[0]
-	index := yamlKey(mapping, "network")
-	if index < 0 {
-		return errors.New("initialize the network first")
-	}
-	network := mapping.Content[index+1]
-	setNetworkValue(network, "listen", yamlString(address))
-	return writeInstance(root, &document)
+	config.Listen = address
+	return writeNetwork(root, config)
 }
 
-func (Instances) AddNetworkPeer(root, id string, peer NetworkPeer) error {
-	document, _, err := readInstance(root)
+func (repo Instances) AddNetworkPeer(root, id string, peer NetworkPeer) error {
+	config, err := repo.Network(root)
 	if err != nil {
 		return err
 	}
-	mapping := document.Content[0]
-	index := yamlKey(mapping, "network")
-	if index < 0 {
-		return errors.New("initialize the network first")
-	}
-	network := mapping.Content[index+1]
-	peers := &yaml.Node{Kind: yaml.MappingNode}
-	if index := yamlKey(network, "peers"); index >= 0 {
-		peers = network.Content[index+1]
-		if peers.Kind != yaml.MappingNode {
-			return errors.New("network.peers must be a mapping")
+	if previous, found := config.Peers[id]; found && previous.SigningKey != "" {
+		if previous == peer {
+			return nil
 		}
-		if index := yamlKey(peers, id); index >= 0 {
-			var previous NetworkPeer
-			if err := peers.Content[index+1].Decode(&previous); err != nil {
-				return err
-			}
-			if previous == peer {
-				return nil
-			}
-			if previous.Fingerprint != "" || previous.ViaRelay || peer.ViaRelay ||
-				previous.SigningKey != peer.SigningKey || previous.EncryptionKey != peer.EncryptionKey || previous.Endpoint != peer.Endpoint {
-				return fmt.Errorf("peer %s already exists with different settings", id)
-			}
+		if previous.Fingerprint != "" || previous.ViaRelay || peer.ViaRelay ||
+			previous.SigningKey != peer.SigningKey || previous.EncryptionKey != peer.EncryptionKey || previous.Endpoint != peer.Endpoint {
+			return fmt.Errorf("peer %s already exists with different settings", id)
 		}
-	} else {
-		setNetworkValue(network, "peers", peers)
 	}
-	var value yaml.Node
-	if err := value.Encode(peer); err != nil {
-		return err
-	}
-	setNetworkValue(peers, id, &value)
-	return writeInstance(root, &document)
+	config.Peers[id] = peer
+	return writeNetwork(root, config)
 }
 
 func setNetworkValue(mapping *yaml.Node, key string, value *yaml.Node) {
@@ -97,65 +68,45 @@ func (Instances) NetworkProfile(root string) (name, summary string, err error) {
 	return profile.Name, profile.Summary, err
 }
 
+type networkRelay struct {
+	ID   string `yaml:"id"`
+	Name string `yaml:"name,omitempty"`
+}
+
 type NetworkConfig struct {
 	ID               string                 `yaml:"id"`
 	Peers            map[string]NetworkPeer `yaml:"peers"`
-	RelayURL         string                 `yaml:"relay_url"`
-	RelayID          string                 `yaml:"relay_id"`
-	RelayFingerprint string                 `yaml:"relay_fingerprint"`
-	Listen           string                 `yaml:"listen"`
+	Relay            *networkRelay          `yaml:"relay,omitempty"`
+	RelayURL         string                 `yaml:"relay_url,omitempty"`
+	RelayID          string                 `yaml:"relay_id,omitempty"`
+	RelayFingerprint string                 `yaml:"relay_fingerprint,omitempty"`
+	Listen           string                 `yaml:"listen,omitempty"`
 }
 
-func (Instances) SetNetworkRelay(root, endpoint, id, fingerprint string) error {
-	document, _, err := readInstance(root)
+type networkLocal struct {
+	ID               string                 `yaml:"id"`
+	Listen           string                 `yaml:"listen,omitempty"`
+	RelayID          string                 `yaml:"relay_id,omitempty"`
+	RelayURL         string                 `yaml:"relay_url,omitempty"`
+	RelayFingerprint string                 `yaml:"relay_fingerprint,omitempty"`
+	Peers            map[string]NetworkPeer `yaml:"peers,omitempty"`
+}
+
+type localNetworkSchema struct {
+	Kind    string  `yaml:"kind"`
+	Version float64 `yaml:"version"`
+}
+
+func (repo Instances) SetNetworkRelay(root, endpoint, id, fingerprint string) error {
+	config, err := repo.Network(root)
 	if err != nil {
 		return err
 	}
-	mapping := document.Content[0]
-	index := yamlKey(mapping, "network")
-	if index < 0 {
-		return errors.New("initialize the network first")
+	if config.Relay == nil || config.Relay.ID != id {
+		config.Relay = &networkRelay{ID: id}
 	}
-	network := mapping.Content[index+1]
-	setNetworkValue(network, "relay_url", yamlString(endpoint))
-	setNetworkValue(network, "relay_id", yamlString(id))
-	setNetworkValue(network, "relay_fingerprint", yamlString(fingerprint))
-	return writeInstance(root, &document)
-}
-
-func (Instances) RouteNetworkPeer(root, id string, viaRelay bool) error {
-	document, _, err := readInstance(root)
-	if err != nil {
-		return err
-	}
-	mapping := document.Content[0]
-	index := yamlKey(mapping, "network")
-	if index < 0 {
-		return errors.New("initialize the network first")
-	}
-	network := mapping.Content[index+1]
-	if viaRelay && yamlKey(network, "relay_url") < 0 {
-		return errors.New("join a coordinator first")
-	}
-	index = yamlKey(network, "peers")
-	if index < 0 {
-		return errors.New("no configured peers")
-	}
-	peers := network.Content[index+1]
-	index = yamlKey(peers, id)
-	if index < 0 {
-		return errors.New("unknown peer")
-	}
-	peer := peers.Content[index+1]
-	if !viaRelay && yamlKey(peer, "endpoint") < 0 {
-		return errors.New("peer has no direct endpoint")
-	}
-	var flag yaml.Node
-	if err := flag.Encode(viaRelay); err != nil {
-		return err
-	}
-	setNetworkValue(peer, "via_relay", &flag)
-	return writeInstance(root, &document)
+	config.RelayURL, config.RelayID, config.RelayFingerprint = endpoint, id, fingerprint
+	return writeNetwork(root, config)
 }
 
 func (Instances) Network(root string) (*NetworkConfig, error) {
@@ -164,10 +115,128 @@ func (Instances) Network(root string) (*NetworkConfig, error) {
 		return nil, err
 	}
 	var config struct{ Network *NetworkConfig }
-	if err := doc.Decode(&config); err != nil {
+	if err := doc.Decode(&config); err != nil || config.Network == nil {
+		return config.Network, err
+	}
+	network := config.Network
+	if network.Relay != nil {
+		if network.RelayID != "" && network.RelayID != network.Relay.ID {
+			return nil, errors.New("conflicting relay IDs in vaibe.yaml")
+		}
+		network.RelayID = network.Relay.ID
+	}
+	if network.Peers == nil {
+		network.Peers = make(map[string]NetworkPeer)
+	}
+	var local networkLocal
+	err = ReadNetworkState(filepath.Join(root, NetworkDirectory, "settings.yaml"), "NetworkSettings", &local)
+	if errors.Is(err, os.ErrNotExist) {
+		return network, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	return config.Network, nil
+	if local.ID != network.ID {
+		return nil, errors.New("local network settings belong to a different instance")
+	}
+	if local.Listen != "" {
+		network.Listen = local.Listen
+	}
+	if local.RelayURL != "" && local.RelayID == network.RelayID {
+		network.RelayURL, network.RelayFingerprint = local.RelayURL, local.RelayFingerprint
+	}
+	for id, peer := range local.Peers {
+		if declared, found := network.Peers[id]; found {
+			if declared.Name != "" {
+				peer.Name = declared.Name
+			}
+			network.Peers[id] = peer
+		}
+	}
+	return network, nil
+}
+
+func (repo Instances) MigrateNetwork(root string) error {
+	required, err := repo.NetworkMigrationNeeded(root)
+	if err != nil || !required {
+		return err
+	}
+	config, err := repo.Network(root)
+	if err != nil {
+		return err
+	}
+	return writeNetwork(root, config)
+}
+
+func (Instances) NetworkMigrationNeeded(root string) (bool, error) {
+	doc, _, err := readInstance(root)
+	if err != nil {
+		return false, err
+	}
+	mapping := doc.Content[0]
+	index := yamlKey(mapping, "network")
+	if index < 0 {
+		return false, nil
+	}
+	network := mapping.Content[index+1]
+	for _, key := range []string{"listen", "relay_url", "relay_id", "relay_fingerprint"} {
+		if yamlKey(network, key) >= 0 {
+			return true, nil
+		}
+	}
+	if index := yamlKey(network, "peers"); index >= 0 {
+		peers := network.Content[index+1]
+		for index := 1; index < len(peers.Content); index += 2 {
+			peer := peers.Content[index]
+			for key := 0; key < len(peer.Content); key += 2 {
+				if peer.Content[key].Value != "name" {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+func writeNetwork(root string, config *NetworkConfig) error {
+	doc, _, err := readInstance(root)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(root, NetworkDirectory)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	local := networkLocal{ID: config.ID, Listen: config.Listen, RelayURL: config.RelayURL,
+		RelayID: config.RelayID, RelayFingerprint: config.RelayFingerprint, Peers: config.Peers}
+	relay := config.Relay
+	if relay == nil && config.RelayID != "" {
+		relay = &networkRelay{ID: config.RelayID}
+	}
+	manifest := struct {
+		ID    string        `yaml:"id"`
+		Relay *networkRelay `yaml:"relay,omitempty"`
+		Peers map[string]struct {
+			Name string `yaml:"name,omitempty"`
+		} `yaml:"peers,omitempty"`
+	}{ID: config.ID, Relay: relay}
+	manifest.Peers = make(map[string]struct {
+		Name string `yaml:"name,omitempty"`
+	}, len(config.Peers))
+	for id, peer := range config.Peers {
+		manifest.Peers[id] = struct {
+			Name string `yaml:"name,omitempty"`
+		}{Name: peer.Name}
+	}
+	var node yaml.Node
+	if err := node.Encode(manifest); err != nil {
+		return err
+	}
+	if err := WriteNetworkState(filepath.Join(dir, "settings.yaml"), "NetworkSettings", local); err != nil {
+		return err
+	}
+	setNetworkValue(doc.Content[0], "network", &node)
+	return writeInstance(root, &doc)
 }
 
 func (Instances) EnableNetwork(root, id string) error {

@@ -380,7 +380,7 @@ func startTLS(t *testing.T, config *tls.Config, handler http.Handler) *httptest.
 func TestIdentityIsStableAndPrivate(t *testing.T) {
 	dir := t.TempDir()
 	must(t, privateDirectory(filepath.Join(dir, repository.NetworkDirectory)))
-	path := filepath.Join(dir, repository.NetworkDirectory, "identity.json")
+	path := filepath.Join(dir, repository.NetworkDirectory, "identity.yaml")
 	identity, err := driver.NewIdentity()
 	must(t, err)
 	must(t, saveIdentity(path, identity))

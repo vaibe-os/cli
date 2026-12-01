@@ -21,8 +21,8 @@ type TeamMember struct {
 }
 
 type TeamDevice struct {
-	MemberID string `json:"member_id"`
-	ID       string `json:"device_id"`
+	MemberID string `json:"member_id" yaml:"member_id"`
+	ID       string `json:"device_id" yaml:"device_id"`
 }
 
 type TeamMail struct {

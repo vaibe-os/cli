@@ -30,13 +30,13 @@ const invitationTTL = 15 * time.Minute
 const invitationLimit = 8192
 
 type peerProfile struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Summary     string `json:"summary,omitempty"`
-	Signing     string `json:"signing_key"`
-	Encryption  string `json:"encryption_key"`
-	Endpoint    string `json:"endpoint"`
-	Fingerprint string `json:"tls_fingerprint"`
+	ID          string `json:"id" yaml:"id"`
+	Name        string `json:"name" yaml:"name"`
+	Summary     string `json:"summary,omitempty" yaml:"summary,omitempty"`
+	Signing     string `json:"signing_key" yaml:"signing_key"`
+	Encryption  string `json:"encryption_key" yaml:"encryption_key"`
+	Endpoint    string `json:"endpoint" yaml:"endpoint"`
+	Fingerprint string `json:"tls_fingerprint" yaml:"tls_fingerprint"`
 }
 
 type invitation struct {
@@ -52,9 +52,9 @@ type pairingRequest struct {
 }
 
 type invitationState struct {
-	Expires time.Time    `json:"expires_at"`
-	Claim   *peerProfile `json:"claim,omitempty"`
-	Inviter peerProfile  `json:"inviter"`
+	Expires time.Time    `json:"expires_at" yaml:"expires_at"`
+	Claim   *peerProfile `json:"claim,omitempty" yaml:"claim,omitempty"`
+	Inviter peerProfile  `json:"inviter" yaml:"inviter"`
 }
 
 func validateListen(address string) error {
@@ -147,7 +147,7 @@ func Invite(_ context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	if err := writePrivateJSON(filename, invitationState{Expires: expires, Inviter: profile}); err != nil {
+	if err := repository.WriteNetworkState(filename, "NetworkInvitation", invitationState{Expires: expires, Inviter: profile}); err != nil {
 		return err
 	}
 
@@ -159,6 +159,10 @@ func Invite(_ context.Context, cmd *cli.Command) error {
 func Join(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 1 {
 		return errors.New("usage: vaibe network join [--endpoint URL] <invitation>")
+	}
+	link, err := url.Parse(cmd.Args().First())
+	if err == nil && link.Scheme == "vaibe" && link.Host == "relay" {
+		return RelayJoin(ctx, cmd)
 	}
 	invite, err := decodeInvite(cmd.Args().First())
 	if err != nil {
@@ -265,21 +269,21 @@ func (instance *runtime) claimInvitation(request pairingRequest) error {
 		return err
 	}
 	defer unlock()
-	data, err := os.ReadFile(path)
+	var state invitationState
+	err = repository.ReadLegacyNetworkState(path, "NetworkInvitation", strings.TrimSuffix(path, ".yaml")+".json", &state)
 	if errors.Is(err, os.ErrNotExist) {
 		return errInvitationUnavailable
 	}
 	if err != nil {
 		return err
 	}
-	var state invitationState
-	if json.Unmarshal(data, &state) != nil || !time.Now().Before(state.Expires) || state.Inviter != request.Expected ||
+	if !time.Now().Before(state.Expires) || state.Inviter != request.Expected ||
 		(state.Claim != nil && *state.Claim != request.Peer) {
 		return errInvitationUnavailable
 	}
 	if state.Claim == nil {
 		state.Claim = &request.Peer
-		if err := writePrivateJSON(path, state); err != nil {
+		if err := repository.WriteNetworkState(path, "NetworkInvitation", state); err != nil {
 			return err
 		}
 	}
@@ -291,7 +295,7 @@ func invitePath(root, token string) (string, error) {
 		return "", errInvitationUnavailable
 	}
 	digest := sha256.Sum256([]byte(token))
-	return filepath.Join(root, repository.NetworkDirectory, "invites", hex.EncodeToString(digest[:])+".json"), nil
+	return filepath.Join(root, repository.NetworkDirectory, "invites", hex.EncodeToString(digest[:])+".yaml"), nil
 }
 
 func validToken(token string) bool {
@@ -303,18 +307,6 @@ func randBytes() []byte {
 	data := make([]byte, 32)
 	rand.Read(data)
 	return data
-}
-
-func writePrivateJSON(filename string, value any) error {
-	file, err := os.CreateTemp(filepath.Dir(filename), ".state-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if err := errors.Join(json.NewEncoder(file).Encode(value), file.Close()); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), filename)
 }
 
 func Peers(ctx context.Context, cmd *cli.Command) error {

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,10 @@ func TestInvitationIsBoundToOnePeer(t *testing.T) {
 	must(t, err)
 	must(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	state := invitationState{Expires: time.Now().Add(time.Minute), Inviter: a}
-	must(t, writePrivateJSON(path, state))
+	legacy := strings.TrimSuffix(path, ".yaml") + ".json"
+	data, err := json.Marshal(state)
+	must(t, err)
+	must(t, os.WriteFile(legacy, data, 0o600))
 	pair := pairingRequest{Expected: a, Peer: b, Token: token}
 	tampered := pair
 	tampered.Expected.Signing = c.Signing
@@ -36,6 +40,9 @@ func TestInvitationIsBoundToOnePeer(t *testing.T) {
 	}
 	must(t, instance.claimInvitation(pair))
 	must(t, instance.claimInvitation(pair))
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy invitation was retained: %v", err)
+	}
 	pair.Peer = c
 	if err := instance.claimInvitation(pair); !errors.Is(err, errInvitationUnavailable) {
 		t.Fatalf("reuse by a different peer error = %v", err)
