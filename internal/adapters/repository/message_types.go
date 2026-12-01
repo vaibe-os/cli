@@ -20,8 +20,10 @@ import (
 
 type RegisteredType struct {
 	entity.MessageType
-	Summary string `json:"summary"`
-	schema  *jsonschema.Schema
+	Summary       string `json:"summary"`
+	PayloadSchema string `json:"payload_schema"`
+	ReviewGuide   string `json:"review_guide,omitempty"`
+	schema        *jsonschema.Schema
 }
 
 type MessageTypes map[entity.MessageType]RegisteredType
@@ -183,9 +185,22 @@ func readMessageType(tree fs.FS, packageName, dir string) (RegisteredType, error
 	if err != nil {
 		return RegisteredType{}, err
 	}
+	guide := ""
+	if err := requireRegularSchemaPath(sub, "REVIEW.md"); err == nil {
+		info, err := fs.Stat(sub, "REVIEW.md")
+		if err != nil {
+			return RegisteredType{}, err
+		}
+		if !info.Mode().IsRegular() {
+			return RegisteredType{}, errors.New("REVIEW.md must be a regular file")
+		}
+		guide = path.Join(dir, "REVIEW.md")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return RegisteredType{}, err
+	}
 	return RegisteredType{
 		MessageType: key,
-		Summary:     definition.Summary, schema: compiled,
+		Summary:     definition.Summary, PayloadSchema: path.Join(dir, filename), ReviewGuide: guide, schema: compiled,
 	}, nil
 }
 

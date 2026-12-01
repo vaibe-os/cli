@@ -5,7 +5,39 @@ An instance can exchange messages with multiple peers. Each peer has an
 explicit route. Instances keep their own workspaces and share selected message
 payloads.
 
-## Enroll instances
+## Pair two instances directly
+
+On Alice, choose an address Bob can reach. On the same computer, give each
+instance a different loopback port.
+
+```sh
+vaibe network init --listen 127.0.0.1:18433
+vaibe network start
+vaibe network invite
+```
+
+Send the printed invitation to Bob privately. Bob runs these commands in
+his instance.
+
+```sh
+vaibe network init --listen 127.0.0.1:18434
+vaibe network start
+vaibe network join 'VAIBE_INVITATION_LINK'
+```
+
+`vaibe network peers` shows the new peer on each side. Invitations expire
+after 15 minutes. A link can enroll one peer, and that peer can retry the same
+enrollment until the link expires. The invitation includes Alice's certificate
+fingerprint. The two instances verify and save each other's certificate
+fingerprints, message keys, addresses, names, and summaries during pairing.
+
+On different hosts, use reachable LAN or VPN addresses in `network init --listen`.
+When an instance listens on a wildcard address or advertises a different
+address, pass its reachable HTTPS origin with `network invite --endpoint` or
+`network join --endpoint`. Reinitialize the listener's address before starting
+it if its bind address changes.
+
+## Configure peers manually
 
 Run `vaibe network init` in each instance. Exchange the UUID, `signing_key`, and
 `encryption_key` from `vaibe network status` over a trusted channel. Add the peer
@@ -57,7 +89,10 @@ members:
   55ea30d1-bcc7-4921-b4cc-71245c203990: REPLACE_WITH_SECOND_SIGNING_KEY
 ```
 
-Run `vaibe network start` as a foreground service and stop it with Ctrl+C.
+Run `vaibe network start` to run the listener and synchronization in the
+background. Run `vaibe network stop` in the same instance to stop it. Logs are
+in `.vaibe/var/network/network.log`. Use `vaibe network start --foreground`
+under a service manager or to follow the output directly.
 `vaibe network serve` runs the direct listener on its own. The listener
 defaults to `127.0.0.1:8433` and `--listen` overrides `network.listen`.
 `vaibe network sync` performs a single pass for manual operation. A
@@ -85,16 +120,22 @@ after it has admitted the message. An application reply references the original
 message separately. When viewing a pending or rejected message, only metadata
 is available.
 
-Use the `network-inbox-review` skill for messages marked `awaiting-package`.
+In your AI harness, describe who should receive the request and what you want
+to send. For example, ask it to pass a market-research task to the marketing
+instance. The core `network-outbox` skill confirms the recipient, message type,
+and data before placing it in the outbox. Ask the agent to check incoming
+messages to use `network-inbox`.
+
+The `network-inbox` skill can resolve messages marked `awaiting-package`.
 With the user's approval, run `vaibe package install` to restore declared
 dependencies, or `vaibe package install <source>` to add a package from a
 source the user supplies. Recheck with
 `vaibe message decide --sender SENDER_UUID --retry-package MESSAGE_UUID`.
 Use `--reject-package` if the user declines installation.
 
-The project-manager skills `project-task-propose` and
-`project-task-proposal-review` handle the task offer and the reply. A locally
-accepted proposal retains its original message identity in the new task.
+The project-manager package defines the proposal and result message types.
+Its review guide explains how to turn an accepted proposal into a local task
+and send the result. The task retains its original message identity.
 `message claim` reserves that proposal for one local project while the agent
 writes the task. If the workflow is interrupted, review the claim before
 resuming in that project. `message decide` queues an application reply and
@@ -111,6 +152,10 @@ manifest. Schemas use JSON Schema Draft 7 by default. Keep references within
 the schema document. CLI only loads declared active packages, and rejects
 duplicate package, type, and version combinations. Bump the type version when
 changing a payload incompatibly.
+
+A type can include a sibling `REVIEW.md` with local handling instructions.
+`vaibe message types` returns the payload schema path and the optional review
+guide path so the core networking skills can use them.
 
 ## Protocol version 1
 

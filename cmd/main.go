@@ -27,10 +27,17 @@ func main() {
 			{
 				Name: "network", Usage: "Connect vAIbe OS instances",
 				Commands: []*cli.Command{
-					{Name: "init", Usage: "Create a local network identity", Action: network.Init},
+					{Name: "init", Usage: "Create a local network identity and TLS certificate", Flags: []cli.Flag{
+						&cli.StringFlag{Name: "listen", Usage: "Save the local direct HTTPS listen address"},
+					}, Action: network.Init},
 					{Name: "status", Usage: "Show the local public identity", Action: network.Status},
-					{Name: "start", Usage: "Run the receiver and keep synchronizing", Flags: networkTLSFlags(
+					{Name: "peers", Usage: "List peer IDs, names and descriptions", Action: network.Peers},
+					{Name: "invite", Usage: "Create a one-time invitation for direct networking", Flags: pairFlags(), Action: network.Invite},
+					{Name: "join", Usage: "Join an instance using its invitation link", ArgsUsage: "<invitation>", Flags: pairFlags(), Action: network.Join},
+					{Name: "start", Usage: "Start receiving and synchronizing in the background", Flags: networkTLSFlags(
+						&cli.BoolFlag{Name: "foreground", Usage: "Keep the process in the foreground"},
 						&cli.StringFlag{Name: "listen", Usage: "Override the instance HTTPS listen address"}), Action: network.Start},
+					{Name: "stop", Usage: "Stop this instance's managed network process", Action: network.Stop},
 					{Name: "serve", Usage: "Receive direct messages over HTTPS", Flags: networkTLSFlags(
 						&cli.StringFlag{Name: "listen", Usage: "Override the instance HTTPS listen address"}), Action: network.Serve},
 					{Name: "sync", Usage: "Send queued messages and receive relay mail", Flags: networkTLSFlags(
@@ -132,6 +139,10 @@ func networkTLSFlags(extra ...cli.Flag) []cli.Flag {
 		&cli.StringFlag{Name: "tls-key", Sources: cli.EnvVars("VAIBE_TLS_KEY"), Usage: "Path to a PEM TLS private key"},
 		&cli.StringFlag{Name: "tls-ca", Sources: cli.EnvVars("VAIBE_TLS_CA"), Usage: "Path to a trusted PEM CA bundle"},
 	)
+}
+
+func pairFlags() []cli.Flag {
+	return networkTLSFlags(&cli.StringFlag{Name: "endpoint", Usage: "HTTPS origin where peers can reach this instance"})
 }
 
 func messagePayloadFlags() []cli.Flag {

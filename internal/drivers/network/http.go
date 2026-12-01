@@ -88,8 +88,9 @@ func Endpoint(value string) (string, error) {
 }
 
 type Destination struct {
-	Endpoint string
-	ViaRelay bool
+	Endpoint    string
+	ViaRelay    bool
+	Fingerprint string
 }
 
 type destination struct {
@@ -105,24 +106,31 @@ type HTTPTransport struct {
 func NewTransport(config *tls.Config, routes map[string]Destination, relay string) *HTTPTransport {
 	transport := &HTTPTransport{peers: make(map[string]destination)}
 	if relay != "" {
-		transport.relay = destination{endpoint: relay, client: newClient(config, "")}
+		transport.relay = destination{endpoint: relay, client: newClient(config, "", "")}
 	}
 	for id, route := range routes {
 		if route.ViaRelay {
 			transport.peers[id] = transport.relay
 		} else {
-			transport.peers[id] = destination{endpoint: route.Endpoint, client: newClient(config, id)}
+			transport.peers[id] = destination{endpoint: route.Endpoint, client: newClient(config, id, route.Fingerprint)}
 		}
 	}
 	return transport
 }
 
-func newClient(base *tls.Config, peer string) *http.Client {
+func newClient(base *tls.Config, peer, fingerprint string) *http.Client {
 	config := base.Clone()
+	if fingerprint != "" {
+		// The invitation pins the exact certificate and the callback verifies it.
+		config.InsecureSkipVerify = true
+	}
 	if peer != "" {
 		config.VerifyConnection = func(state tls.ConnectionState) error {
 			if len(state.PeerCertificates) == 0 || certificateID(state.PeerCertificates[0]) != peer {
 				return errors.New("remote certificate does not match the peer instance")
+			}
+			if fingerprint != "" {
+				return validatePin(state.PeerCertificates[0], fingerprint, x509.ExtKeyUsageServerAuth)
 			}
 			return nil
 		}
@@ -205,16 +213,26 @@ func (next destination) request(ctx context.Context, method, path, body string, 
 }
 
 func DirectHandler(service usecase.Service) http.Handler {
+	return DirectRequests(service.Receive, func(r *http.Request) string {
+		id := clientIdentity(r)
+		if _, ok := service.Peers[id]; !ok {
+			return ""
+		}
+		return id
+	})
+}
+
+func DirectRequests(receive func(context.Context, string, entity.MessageRef) error, identity func(*http.Request) string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/messages", func(w http.ResponseWriter, r *http.Request) {
-		sender := clientIdentity(r)
-		if _, ok := service.Peers[sender]; !ok {
+		sender := identity(r)
+		if sender == "" {
 			http.Error(w, "unknown TLS identity", http.StatusForbidden)
 			return
 		}
 		wire, err := readEnvelope(w, r)
 		if err == nil {
-			err = service.Receive(r.Context(), wire, entity.MessageRef{Sender: sender})
+			err = receive(r.Context(), wire, entity.MessageRef{Sender: sender})
 		}
 		writeResult(w, err)
 	})
@@ -298,12 +316,29 @@ func writeResult(w http.ResponseWriter, err error) {
 }
 
 func Serve(ctx context.Context, address string, config *tls.Config, handler http.Handler) error {
+	return serve(ctx, address, config, handler, tls.RequireAndVerifyClientCert, nil)
+}
+
+func ServePeers(ctx context.Context, address string, config *tls.Config, handler http.Handler, ready func() error) error {
+	return serve(ctx, address, config, handler, tls.RequireAnyClientCert, ready)
+}
+
+func serve(ctx context.Context, address string, config *tls.Config, handler http.Handler, auth tls.ClientAuthType, ready func() error) error {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return err
 	}
 	config = config.Clone()
-	config.ClientAuth = tls.RequireAndVerifyClientCert
+	defer listener.Close()
+	config.ClientAuth = auth
+	if auth == tls.RequireAnyClientCert {
+		config.ClientCAs = nil
+	}
+	if ready != nil {
+		if err := ready(); err != nil {
+			return err
+		}
+	}
 	server := &http.Server{
 		Handler: handler, TLSConfig: config, MaxHeaderBytes: 16 << 10,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -22,12 +23,13 @@ import (
 )
 
 type runtime struct {
-	root    string
-	service usecase.Service
-	store   *repository.NetworkStore
-	routes  map[string]driver.Destination
-	relay   string
-	listen  string
+	root     string
+	service  usecase.Service
+	store    *repository.NetworkStore
+	routes   map[string]driver.Destination
+	relay    string
+	listen   string
+	identity driver.Identity
 }
 
 func instanceRoot() (string, error) {
@@ -41,6 +43,12 @@ func instanceRoot() (string, error) {
 func Init(_ context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network init")
+	}
+	address := cmd.String("listen")
+	if address != "" {
+		if err := validateListen(address); err != nil {
+			return err
+		}
 	}
 	root, err := instanceRoot()
 	if err != nil {
@@ -80,8 +88,16 @@ func Init(_ context.Context, cmd *cli.Command) error {
 	if _, _, err := identity.PublicKeys(); err != nil {
 		return err
 	}
+	if err := driver.CreateLocalTLS(dir, identity.ID); err != nil {
+		return err
+	}
 	if err := repo.EnableNetwork(root, identity.ID); err != nil {
 		return err
+	}
+	if address != "" {
+		if err := repo.SetNetworkListen(root, address); err != nil {
+			return err
+		}
 	}
 	return printIdentity(cmd.Writer, identity)
 }
@@ -126,6 +142,10 @@ func openRuntime() (*runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openRuntimeAt(root)
+}
+
+func openRuntimeAt(root string) (*runtime, error) {
 	config, err := (repository.Instances{}).Network(root)
 	if err != nil {
 		return nil, err
@@ -160,6 +180,9 @@ func openRuntime() (*runtime, error) {
 		if err := driver.ValidateKeys(peer.SigningKey, peer.EncryptionKey); err != nil {
 			return nil, fmt.Errorf("peer %s: %w", id, err)
 		}
+		if peer.Fingerprint != "" && (!driver.ValidFingerprint(peer.Fingerprint) || peer.ViaRelay) {
+			return nil, fmt.Errorf("invalid TLS fingerprint for direct peer %s", id)
+		}
 		peers[id] = usecase.PeerKeys{Signing: peer.SigningKey, Encryption: peer.EncryptionKey}
 		switch {
 		case peer.ViaRelay && relay != "" && peer.Endpoint == "":
@@ -169,7 +192,7 @@ func openRuntime() (*runtime, error) {
 			if err != nil {
 				return nil, fmt.Errorf("peer %s: %w", id, err)
 			}
-			routes[id] = driver.Destination{Endpoint: endpoint}
+			routes[id] = driver.Destination{Endpoint: endpoint, Fingerprint: peer.Fingerprint}
 		default:
 			return nil, fmt.Errorf("peer %s requires either endpoint or via_relay with a relay_url", id)
 		}
@@ -187,7 +210,7 @@ func openRuntime() (*runtime, error) {
 			return types.Validate(key, payload)
 		},
 	}
-	return &runtime{root: root, service: service, store: store, routes: routes, relay: relay, listen: config.Listen}, nil
+	return &runtime{root: root, service: service, store: store, routes: routes, relay: relay, listen: config.Listen, identity: identity}, nil
 }
 
 func privateDirectory(dir string) error {
@@ -265,7 +288,7 @@ func (instance *runtime) listenAddress(override string) string {
 	return "127.0.0.1:8433"
 }
 
-func Start(ctx context.Context, cmd *cli.Command) error {
+func runNetwork(ctx context.Context, cmd *cli.Command, ready func() error) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network start [options]")
 	}
@@ -285,6 +308,11 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 		}
 		if !direct {
 			fmt.Fprintln(cmd.Writer, "Synchronizing through the relay every 5 seconds.")
+			if ready != nil {
+				if err := ready(); err != nil {
+					return err
+				}
+			}
 			return instance.sync(ctx, cmd, config, true)
 		}
 	}
@@ -293,7 +321,7 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- instance.sync(ctx, cmd, config, true) }()
-	err = driver.Serve(ctx, address, config, driver.DirectHandler(instance.service))
+	err = instance.serve(ctx, address, config, ready)
 	cancel()
 	return errors.Join(err, <-done)
 }
@@ -311,7 +339,34 @@ func Serve(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	return driver.Serve(ctx, instance.listenAddress(cmd.String("listen")), config, driver.DirectHandler(instance.service))
+	return instance.serve(ctx, instance.listenAddress(cmd.String("listen")), config, nil)
+}
+
+func (instance *runtime) serve(ctx context.Context, address string, config *tls.Config, ready func() error) error {
+	mux := http.NewServeMux()
+	mux.Handle("POST /v1/pair", instance.pairHandler())
+	mux.Handle("/v1/messages", driver.DirectRequests(
+		func(ctx context.Context, wire string, ref entity.MessageRef) error {
+			active, err := openRuntimeAt(instance.root)
+			if err != nil {
+				return err
+			}
+			defer active.store.Close()
+			return active.service.Receive(ctx, wire, ref)
+		},
+		func(request *http.Request) string {
+			id, _ := driver.RequestCertificate(request)
+			state, err := (repository.Instances{}).Network(instance.root)
+			if err != nil || state == nil {
+				return ""
+			}
+			peer, found := state.Peers[id]
+			if !found || peer.ViaRelay || !driver.TrustedCertificate(request, config.ClientCAs, peer.Fingerprint) {
+				return ""
+			}
+			return id
+		}))
+	return driver.ServePeers(ctx, address, config, mux, ready)
 }
 
 func Sync(ctx context.Context, cmd *cli.Command) error {
@@ -331,11 +386,16 @@ func Sync(ctx context.Context, cmd *cli.Command) error {
 }
 
 func (instance *runtime) sync(ctx context.Context, cmd *cli.Command, config *tls.Config, watch bool) error {
-	transport := driver.NewTransport(config, instance.routes, instance.relay)
-	defer transport.Close()
 	lastWaiting := make(map[entity.MessageRef]bool)
 	sync := func() error {
-		syncErr := instance.service.Sync(ctx, transport)
+		active, err := openRuntimeAt(instance.root)
+		if err != nil {
+			return err
+		}
+		defer active.store.Close()
+		transport := driver.NewTransport(config, active.routes, active.relay)
+		defer transport.Close()
+		syncErr := active.service.Sync(ctx, transport)
 		rows, err := instance.store.List(ctx, "in")
 		if err != nil {
 			return errors.Join(syncErr, err)
