@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"vaibe-os/cli/internal/entity"
 )
 
@@ -39,6 +41,20 @@ Other instructions
 			files, err := (Renderer{}).Render("cursor", entity.Harness{UseRules: true, UseFull: tc.full}, []entity.Resource{rule, skill})
 			if err != nil {
 				t.Fatal(err)
+			}
+			header, _, err := splitFrontmatter(files[native].Content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var metadata struct {
+				Description string `yaml:"description"`
+				AlwaysApply bool   `yaml:"alwaysApply"`
+			}
+			if err := yaml.Unmarshal(header, &metadata); err != nil {
+				t.Fatal(err)
+			}
+			if metadata.Description != rule.Summary || !metadata.AlwaysApply {
+				t.Errorf("Cursor frontmatter = %+v, want description %q and alwaysApply: true", metadata, rule.Summary)
 			}
 			body := string(files[tc.ruleFile].Content)
 			if !strings.Contains(body, "Cursor instructions\n") || strings.Contains(body, "Other instructions") || strings.Contains(body, "<!--") {

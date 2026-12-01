@@ -48,14 +48,10 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 				continue
 			}
 			if name == "cursor" {
-				description := resource.Summary
-				if config.UseFull {
-					description = ""
-				}
 				header, err := yaml.Marshal(struct {
 					Description string `yaml:"description,omitempty"`
 					AlwaysApply bool   `yaml:"alwaysApply"`
-				}{description, true})
+				}{Description: resource.Summary, AlwaysApply: true})
 				if err != nil {
 					return nil, err
 				}

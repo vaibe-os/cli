@@ -150,7 +150,9 @@ and [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/rules/
 
 By default, rules include a summary and a reference to the rendered rule in
 `.vaibe/var/harnesses/<harness>/rules/`. Set `options.use_full: true` to
-include the rendered rule text directly. When two harnesses need different
+include the rendered rule text directly. Cursor uses the canonical rule
+`summary` as the `description` in generated `.mdc` frontmatter in both modes.
+When two harnesses need different
 content in the shared `AGENTS.md`, it points each harness to its own
 `AGENTS.md` under `.vaibe/var/harnesses/`.
 The installer adds the generated files
