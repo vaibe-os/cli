@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"reflect"
 	"testing"
 
 	"vaibe-os/cli/internal/entity"
@@ -32,7 +33,7 @@ func TestRelayPeerCachePinsKeysAcrossSnapshots(t *testing.T) {
 	if err := store.ReplaceRelayPeers(ctx, "relay", []entity.RelayPeer{peer}); err != nil {
 		t.Fatal(err)
 	}
-	if peers, err := store.RelayPeers(ctx, "relay"); err != nil || len(peers) != 1 || peers[0] != peer {
+	if peers, err := store.RelayPeers(ctx, "relay"); err != nil || len(peers) != 1 || !reflect.DeepEqual(peers[0], peer) {
 		t.Fatalf("original peer did not return: %+v, %v", peers, err)
 	}
 }

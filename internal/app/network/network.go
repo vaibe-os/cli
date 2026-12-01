@@ -33,6 +33,7 @@ type runtime struct {
 	listen           string
 	identity         driver.Identity
 	peerDirectory    map[string]repository.NetworkPeer
+	peerMembers      map[string][]entity.TeamMember
 }
 
 func instanceRoot() (string, error) {
@@ -105,9 +106,16 @@ func Init(_ context.Context, cmd *cli.Command) error {
 	return printIdentity(cmd.Writer, identity)
 }
 
-func Status(_ context.Context, cmd *cli.Command) error {
+func Status(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network status")
+	}
+	client, err := teamClient()
+	if err != nil {
+		return err
+	}
+	if client != nil {
+		return writeTeamRequest(ctx, cmd.Writer, client, teamRequest{Action: "status"})
 	}
 	root, err := instanceRoot()
 	if err != nil {
@@ -181,6 +189,7 @@ func openRuntimeAt(root string) (*runtime, error) {
 	peers := make(map[string]usecase.PeerKeys)
 	routes := make(map[string]driver.Destination)
 	directory := make(map[string]repository.NetworkPeer)
+	members := make(map[string][]entity.TeamMember)
 	for id, peer := range config.Peers {
 		if !driver.ValidID(id) || id == config.ID {
 			return nil, fmt.Errorf("invalid peer ID %q", id)
@@ -232,10 +241,12 @@ func openRuntimeAt(root string) (*runtime, error) {
 					if pinned.Summary == "" {
 						pinned.Summary = peer.Summary
 					}
+					members[peer.ID] = peer.Members
 					directory[peer.ID] = pinned
 					continue
 				}
 			}
+			members[peer.ID] = peer.Members
 			directory[peer.ID] = repository.NetworkPeer{Name: peer.Name, Summary: peer.Summary, ViaRelay: true}
 			peers[peer.ID] = usecase.PeerKeys{Signing: peer.SigningKey, Encryption: peer.EncryptionKey}
 			routes[peer.ID] = driver.Destination{ViaRelay: true}
@@ -251,7 +262,7 @@ func openRuntimeAt(root string) (*runtime, error) {
 		},
 	}
 	return &runtime{root: root, service: service, store: store, routes: routes, relay: relay,
-		relayID: config.RelayID, relayFingerprint: config.RelayFingerprint, listen: config.Listen, identity: identity, peerDirectory: directory}, nil
+		relayID: config.RelayID, relayFingerprint: config.RelayFingerprint, listen: config.Listen, identity: identity, peerDirectory: directory, peerMembers: members}, nil
 }
 
 func privateDirectory(dir string) error {

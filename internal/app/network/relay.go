@@ -334,7 +334,7 @@ func managedRelay(store *repository.RelayStore, relayID string) http.Handler {
 			http.Error(w, "unknown TLS identity", http.StatusForbidden)
 			return
 		}
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, invitationLimit))
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, entity.MessageLimit))
 		decoder.DisallowUnknownFields()
 		var profile entity.RelayPeer
 		var extra any
@@ -367,8 +367,18 @@ func managedRelay(store *repository.RelayStore, relayID string) http.Handler {
 }
 
 func validRelayProfile(profile entity.RelayPeer) bool {
-	return driver.ValidID(profile.ID) && strings.TrimSpace(profile.Name) != "" && len(profile.Name) <= 256 &&
-		len(profile.Summary) <= 2000 && driver.ValidateKeys(profile.SigningKey, profile.EncryptionKey) == nil
+	if !driver.ValidID(profile.ID) || strings.TrimSpace(profile.Name) == "" || len(profile.Name) > 256 ||
+		len(profile.Summary) > 2000 || driver.ValidateKeys(profile.SigningKey, profile.EncryptionKey) != nil || len(profile.Members) > entity.TeamDirectoryLimit {
+		return false
+	}
+	seen := make(map[string]bool, len(profile.Members))
+	for _, member := range profile.Members {
+		if !driver.ValidID(member.ID) || strings.TrimSpace(member.Name) == "" || len(member.Name) > 256 || seen[member.ID] {
+			return false
+		}
+		seen[member.ID] = true
+	}
+	return true
 }
 
 func (instance *runtime) relayProfile() (entity.RelayPeer, error) {
@@ -381,6 +391,10 @@ func (instance *runtime) relayProfile() (entity.RelayPeer, error) {
 		return entity.RelayPeer{}, err
 	}
 	profile := entity.RelayPeer{ID: instance.service.ID, Name: name, Summary: summary, SigningKey: signing, EncryptionKey: encryption}
+	profile.Members, err = instance.store.TeamMembers(context.Background(), true)
+	if err != nil {
+		return entity.RelayPeer{}, err
+	}
 	if !validRelayProfile(profile) {
 		return entity.RelayPeer{}, errors.New("invalid local coordinator peer profile")
 	}

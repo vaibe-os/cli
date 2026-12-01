@@ -166,6 +166,90 @@ after seven days by default and are limited to 256 KiB. Track failures through
 sync stderr and message status. Before using a public relay, validate certificate
 revocation, rate limits, and queue backup restoration in the deployment.
 
+## Share a team mailbox across Git clones
+
+Use a dedicated server checkout for the team instance. It runs one network
+identity through an up-to-date coordinator and a separate HTTPS mailbox API
+for team members. Commit the team `vaibe.yaml` so clones have the same
+`network.id` and dependencies. Keep the network state and device credentials
+under the ignored `.vaibe/var/network/` directory. Back up the entire server
+network directory, including `messages.db` and the team API TLS files. Mount
+the same persistent storage for both server processes.
+
+In the server checkout, initialize networking and join the existing
+coordinator if the team has yet to join. Then enable the mailbox API:
+
+```sh
+vaibe network start
+vaibe network team init --listen 192.0.2.10:8435 --endpoint https://192.0.2.10:8435
+vaibe network team serve
+```
+
+Replace the example address with the server's reachable LAN or VPN address.
+For a local test, use `vaibe network team init` with its loopback default.
+Run `team serve` in a dedicated terminal or supervise it with the server's
+service manager. Keep both services running for delivery and review.
+
+From the server checkout, run `vaibe network team invite "Alice"` and repeat
+with each member's name. Share each single-use link over a trusted channel
+within 15 minutes. In a clone of the team repository:
+
+```sh
+vaibe package install
+vaibe network team join 'TEAM_INVITATION_LINK'
+vaibe network status
+vaibe message inbox
+```
+
+The invitation pins the server's TLS identity. Each checkout gets its own
+device credentials. Run `vaibe network team members` on the server to find
+member and device IDs. Use `vaibe network team invite-device <member-id>` to
+enroll another checkout for the same member. Use
+`vaibe network team revoke --device <device-id>` for a device, or
+`vaibe network team revoke <member-id>` for the whole membership.
+
+Run `vaibe network team publish <member-id>` on the server to make that
+member's ID and display name available to connected coordinator peers.
+Use `--off` to remove that entry. Coordinator isolations determine which peers
+receive the directory. All outbound messages use the team's network identity.
+
+| Incoming audience | Who can see it | Who can claim it |
+| --- | --- | --- |
+| General | All enrolled team members | Any enrolled team member |
+| Assigned | All enrolled team members | The assignee |
+| Private | The addressed member | The addressed member |
+
+Senders use the default general audience or pass `--visibility assigned`
+or `--visibility private` with `--member <id>` from `vaibe network peers`.
+The assigned member can reassign an assigned message with
+`vaibe message assign --member <id> <message-id>`. The server operator and
+members granted `vaibe network team admin <member-id>` can also assign
+unclaimed general messages. Private messages keep their original audience
+across replies and revocation. The server operator controls the underlying
+machine and can access its stored messages. The coordinator relays encrypted
+message bodies.
+
+In a clone, `message claim` returns a 15-minute device lease. Use the same
+token with `message renew`, `message release`, or `message decide` via
+`--lease <token>`. If a lease expires, an eligible device can claim the
+message. A retry of the same approved reply with the same token returns the
+original result ID. New outgoing messages can be retried with the returned
+`--operation-id` UUID and the same recipient and payload. The shared outbox
+records the reviewing member for the team audit and shows transport status
+as the network service delivers the message.
+
+The shared mailbox starts with newly received messages. Existing server-local
+messages stay in the local mailbox. If a team message is waiting for a package,
+the server operator uses `vaibe package install` and retries or rejects it with
+`vaibe message decide`. Reviewers can install declared dependencies in their
+clones to read the package's guide.
+
+Receiving a message creates a server mailbox record. Git tracks the project
+artifacts that people choose to create and share through their normal Git
+workflow. Team members can use their agent's inbox and outbox skills to
+review and send messages in natural language.
+
+
 ## Send and review messages
 
 Install the application package on the sending instance. Commands emit JSON so
@@ -227,7 +311,7 @@ A type can include a sibling `REVIEW.md` with local handling instructions.
 `vaibe message types` returns the payload schema path and the optional review
 guide path so the core networking skills can use them.
 
-## Protocol version 1
+## Wire protocol
 
 Direct and relay ingress use `PUT /v1/messages` with a compact JWS body
 (`application/jose`). The header is `{"alg":"Ed25519"}`. Its signed JSON
@@ -235,7 +319,11 @@ payload contains `version`, `message_id`, `sender`, `recipient`,
 `expires_at` (UTC RFC 3339), and `ciphertext` (base64-encoded age v1 X25519
 ciphertext). The encrypted JSON contains `package`, `type`, `type_version`,
 `payload`, and optional `reply_to` with `sender` and `message_id`. Retries reuse
-the exact same JWS. Protocol messages use the reserved `vaibe` package.
+the exact same JWS. Ordinary envelopes use version 1. Envelopes with an
+encrypted `team_address` use version 2 so older nodes reject them before
+handling the content. The address holds `visibility` and an optional
+`member_id`. The same HTTPS routes carry both envelope versions. Protocol
+messages use the reserved `vaibe` package.
 `delivery.receipt` confirms admission and `message.rejected` reports refusal
 or a payload that failed validation.
 

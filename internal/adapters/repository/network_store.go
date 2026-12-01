@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -30,7 +31,8 @@ CREATE TABLE IF NOT EXISTS relay_peer_cache (
 	relay_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, summary TEXT NOT NULL,
 	signing_key TEXT NOT NULL, encryption_key TEXT NOT NULL, available INTEGER NOT NULL,
 	PRIMARY KEY(relay_id,id)
-);`
+);
+CREATE TABLE IF NOT EXISTS relay_team_cache (relay_id TEXT NOT NULL, id TEXT NOT NULL, members TEXT NOT NULL, PRIMARY KEY(relay_id,id));`
 
 func openNetworkDB(filename, schema string) (*sql.DB, error) {
 	file, err := os.OpenFile(filename, os.O_CREATE|os.O_RDWR, 0o600)
@@ -60,7 +62,7 @@ func openNetworkDB(filename, schema string) (*sql.DB, error) {
 }
 
 func OpenNetworkStore(directory string) (*NetworkStore, error) {
-	db, err := openNetworkDB(filepath.Join(directory, "messages.db"), messageTable)
+	db, err := openNetworkDB(filepath.Join(directory, "messages.db"), messageTable+teamTables)
 	if err != nil {
 		return nil, err
 	}
@@ -80,10 +82,26 @@ func (store *NetworkStore) ReplaceRelayPeers(ctx context.Context, relayID string
 	}
 	for _, peer := range peers {
 		// Keep the first keys, including across periods without a common isolation.
-		if _, err := tx.ExecContext(ctx, `INSERT INTO relay_peer_cache(relay_id,id,name,summary,signing_key,encryption_key,available)
+		result, err := tx.ExecContext(ctx, `INSERT INTO relay_peer_cache(relay_id,id,name,summary,signing_key,encryption_key,available)
 			VALUES(?,?,?,?,?,?,1) ON CONFLICT(relay_id,id) DO UPDATE SET name=excluded.name,summary=excluded.summary,available=1
 			WHERE signing_key=excluded.signing_key AND encryption_key=excluded.encryption_key`,
-			relayID, peer.ID, peer.Name, peer.Summary, peer.SigningKey, peer.EncryptionKey); err != nil {
+			relayID, peer.ID, peer.Name, peer.Summary, peer.SigningKey, peer.EncryptionKey)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			continue
+		}
+		members, err := json.Marshal(peer.Members)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO relay_team_cache VALUES(?,?,?)
+			ON CONFLICT(relay_id,id) DO UPDATE SET members=excluded.members`, relayID, peer.ID, string(members)); err != nil {
 			return err
 		}
 	}
@@ -91,8 +109,8 @@ func (store *NetworkStore) ReplaceRelayPeers(ctx context.Context, relayID string
 }
 
 func (store *NetworkStore) RelayPeers(ctx context.Context, relayID string) ([]entity.RelayPeer, error) {
-	rows, err := store.db.QueryContext(ctx, `SELECT id,name,summary,signing_key,encryption_key FROM relay_peer_cache
-		WHERE relay_id=? AND available=1`, relayID)
+	rows, err := store.db.QueryContext(ctx, `SELECT p.id,p.name,p.summary,p.signing_key,p.encryption_key,COALESCE(t.members,'null') FROM relay_peer_cache p
+		LEFT JOIN relay_team_cache t ON p.relay_id=t.relay_id AND p.id=t.id WHERE p.relay_id=? AND p.available=1`, relayID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +118,11 @@ func (store *NetworkStore) RelayPeers(ctx context.Context, relayID string) ([]en
 	peers := []entity.RelayPeer{}
 	for rows.Next() {
 		var peer entity.RelayPeer
-		if err := rows.Scan(&peer.ID, &peer.Name, &peer.Summary, &peer.SigningKey, &peer.EncryptionKey); err != nil {
+		var members string
+		if err := rows.Scan(&peer.ID, &peer.Name, &peer.Summary, &peer.SigningKey, &peer.EncryptionKey, &members); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(members), &peer.Members); err != nil {
 			return nil, err
 		}
 		peers = append(peers, peer)
@@ -155,6 +177,9 @@ func (store *NetworkStore) Receive(ctx context.Context, record entity.MessageRec
 			return entity.ErrMessageConflict
 		}
 		return tx.Commit()
+	}
+	if err := teamInbound(ctx, tx, record); err != nil {
+		return err
 	}
 	if ref != nil {
 		_, err := tx.ExecContext(ctx, `UPDATE messages SET state=?,reason=?

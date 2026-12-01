@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS relay_isolations (name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS relay_member_profiles (
 	id TEXT PRIMARY KEY, name TEXT NOT NULL, summary TEXT NOT NULL, encryption_key TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS relay_team_profiles (id TEXT PRIMARY KEY, members TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS relay_isolation_members (
 	isolation TEXT NOT NULL, member_id TEXT NOT NULL, PRIMARY KEY(isolation,member_id)
 );
@@ -167,7 +169,16 @@ const isolationJoin = `((NOT EXISTS (SELECT 1 FROM relay_isolations)
 	WHERE a.member_id=%[1]s AND b.member_id=%[2]s))`
 
 func (relay *RelayStore) PublishPeer(ctx context.Context, profile entity.RelayPeer) error {
-	result, err := relay.db.ExecContext(ctx, `INSERT INTO relay_member_profiles(id,name,summary,encryption_key)
+	members, err := json.Marshal(profile.Members)
+	if err != nil {
+		return err
+	}
+	tx, err := relay.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO relay_member_profiles(id,name,summary,encryption_key)
 		SELECT id,?,?,? FROM relay_members WHERE id=? AND signing_key=?
 		AND (NOT EXISTS (SELECT 1 FROM relay_isolations)
 		  OR EXISTS (SELECT 1 FROM relay_isolation_members WHERE member_id=relay_members.id))
@@ -181,12 +192,19 @@ func (relay *RelayStore) PublishPeer(ctx context.Context, profile entity.RelayPe
 	if err == nil && count != 1 {
 		return entity.ErrInvalidMessage
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO relay_team_profiles VALUES(?,?)
+		ON CONFLICT(id) DO UPDATE SET members=excluded.members`, profile.ID, string(members)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (relay *RelayStore) Peers(ctx context.Context, id string) ([]entity.RelayPeer, error) {
-	query := `SELECT m.id,p.name,p.summary,m.signing_key,p.encryption_key FROM relay_members m
-		JOIN relay_member_profiles p ON p.id=m.id WHERE m.id<>?1 AND `
+	query := `SELECT m.id,p.name,p.summary,m.signing_key,p.encryption_key,COALESCE(t.members,'null') FROM relay_members m
+		JOIN relay_member_profiles p ON p.id=m.id LEFT JOIN relay_team_profiles t ON t.id=m.id WHERE m.id<>?1 AND `
 	rows, err := relay.db.QueryContext(ctx, query+fmt.Sprintf(isolationJoin, "?1", "m.id")+" ORDER BY p.name,m.id", id)
 	if err != nil {
 		return nil, err
@@ -195,7 +213,11 @@ func (relay *RelayStore) Peers(ctx context.Context, id string) ([]entity.RelayPe
 	peers := []entity.RelayPeer{}
 	for rows.Next() {
 		var peer entity.RelayPeer
-		if err := rows.Scan(&peer.ID, &peer.Name, &peer.Summary, &peer.SigningKey, &peer.EncryptionKey); err != nil {
+		var members string
+		if err := rows.Scan(&peer.ID, &peer.Name, &peer.Summary, &peer.SigningKey, &peer.EncryptionKey, &members); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(members), &peer.Members); err != nil {
 			return nil, err
 		}
 		peers = append(peers, peer)

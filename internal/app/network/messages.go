@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/urfave/cli/v3"
 	"go.yaml.in/yaml/v3"
 
@@ -43,16 +44,61 @@ func Send(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	member := cmd.String("member")
+	visibility := cmd.String("visibility")
+	if visibility != "" || member != "" {
+		switch {
+		case visibility == entity.TeamGeneral && member == "":
+		case (visibility == entity.TeamAssigned || visibility == entity.TeamPrivate) && driver.ValidID(member):
+		default:
+			return errors.New("use --visibility general without a member, or assigned/private with --member <id>")
+		}
+		message.Address = &entity.TeamAddress{Visibility: visibility, MemberID: member}
+	}
+	operation := cmd.String("operation-id")
+	if operation == "" {
+		operation = uuid.NewString()
+	} else if !driver.ValidID(operation) {
+		return errors.New("operation ID must be a UUID")
+	}
+	if handled, err := runTeamRequest(ctx, cmd.Writer, teamRequest{
+		Action: "send", Message: &message, Recipient: cmd.Args().First(), OperationID: operation,
+	}); handled || err != nil {
+		if handled && err != nil {
+			return fmt.Errorf("%w (retry with --operation-id %s)", err, operation)
+		}
+		return err
+	}
+	if cmd.IsSet("operation-id") {
+		return errors.New("--operation-id requires a joined team clone")
+	}
 	instance, err := openRuntime()
 	if err != nil {
 		return err
 	}
 	defer instance.store.Close()
+	if err := instance.validateAddress(cmd.Args().First(), message.Address); err != nil {
+		return err
+	}
 	id, err := instance.service.Send(ctx, cmd.Args().First(), message)
 	if err != nil {
 		return err
 	}
 	return writeJSON(cmd.Writer, map[string]string{"message_id": id, "status": entity.Queued})
+}
+
+func (instance *runtime) validateAddress(recipient string, address *entity.TeamAddress) error {
+	if address == nil || (address.Visibility == entity.TeamGeneral && address.MemberID == "") {
+		return nil
+	}
+	if address.Visibility == entity.TeamAssigned || address.Visibility == entity.TeamPrivate {
+		for _, member := range instance.peerMembers[recipient] {
+			if member.ID == address.MemberID {
+				return nil
+			}
+		}
+	}
+	return entity.ErrTeamRecipient
 }
 
 func Inbox(ctx context.Context, cmd *cli.Command) error {
@@ -84,6 +130,13 @@ func list(ctx context.Context, cmd *cli.Command, direction string) error {
 	if cmd.NArg() != 0 {
 		return errors.New("message list takes no arguments")
 	}
+	action := "inbox"
+	if direction == "out" {
+		action = "outbox"
+	}
+	if handled, err := runTeamRequest(ctx, cmd.Writer, teamRequest{Action: action}); handled || err != nil {
+		return err
+	}
 	instance, err := openRuntime()
 	if err != nil {
 		return err
@@ -106,6 +159,9 @@ func list(ctx context.Context, cmd *cli.Command, direction string) error {
 func Show(ctx context.Context, cmd *cli.Command) error {
 	ref, err := reference(cmd)
 	if err != nil {
+		return err
+	}
+	if handled, err := runTeamRequest(ctx, cmd.Writer, teamRequest{Action: "show", Ref: ref}); handled || err != nil {
 		return err
 	}
 	instance, err := openRuntime()
@@ -137,15 +193,44 @@ func Claim(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	project := cmd.String("project")
-	if !filepath.IsLocal(project) || !fs.ValidPath(project) || strings.ContainsAny(project, "/\\") || project == "." {
-		return errors.New("specify an existing local project folder name")
+	root, err := instanceRoot()
+	if err != nil {
+		return err
 	}
-	instance, err := openRuntime()
+	if project != "" {
+		if err := checkReviewProject(root, project); err != nil {
+			return err
+		}
+	}
+	if handled, err := runTeamRequest(ctx, cmd.Writer, teamRequest{Action: "claim", Ref: ref, Project: project}); handled || err != nil {
+		return err
+	}
+	if project == "" {
+		return errors.New("specify an existing local project folder name with --project")
+	}
+	instance, err := openRuntimeAt(root)
 	if err != nil {
 		return err
 	}
 	defer instance.store.Close()
-	tree, err := os.OpenRoot(filepath.Join(instance.root, "projects"))
+	if err := instance.store.RequireLocalMessage(ctx, ref); err != nil {
+		return err
+	}
+	if err := instance.service.Claim(ctx, ref, project); err != nil {
+		return err
+	}
+	return writeJSON(cmd.Writer, map[string]string{"status": entity.Reviewing, "review_project": project})
+}
+
+func validProjectName(project string) bool {
+	return filepath.IsLocal(project) && fs.ValidPath(project) && !strings.ContainsAny(project, "/\\") && project != "."
+}
+
+func checkReviewProject(root, project string) error {
+	if !validProjectName(project) {
+		return errors.New("specify an existing local project folder name")
+	}
+	tree, err := os.OpenRoot(filepath.Join(root, "projects"))
 	if err != nil {
 		return err
 	}
@@ -161,10 +246,7 @@ func Claim(ctx context.Context, cmd *cli.Command) error {
 	if manifest.Schema.Kind != "Project" {
 		return errors.New("specified folder must declare a Project")
 	}
-	if err := instance.service.Claim(ctx, ref, project); err != nil {
-		return err
-	}
-	return writeJSON(cmd.Writer, map[string]string{"status": entity.Reviewing, "review_project": project})
+	return nil
 }
 
 func Decide(ctx context.Context, cmd *cli.Command) error {
@@ -177,6 +259,29 @@ func Decide(ctx context.Context, cmd *cli.Command) error {
 	if (retry && reject) || ((retry || reject) && suppliedPayload) {
 		return errors.New("choose --retry-package, --reject-package, or a reply payload")
 	}
+	if (retry || reject) && cmd.IsSet("lease") {
+		return errors.New("package resolution uses no review lease")
+	}
+	client, err := teamClient()
+	if err != nil {
+		return err
+	}
+	if client != nil {
+		if retry || reject {
+			return errors.New("ask the team server operator to resolve the package")
+		}
+		if !driver.ValidID(cmd.String("lease")) {
+			return errors.New("set --lease to the token from message claim")
+		}
+		message, err := readMessage(cmd)
+		if err != nil {
+			return err
+		}
+		return writeTeamRequest(ctx, cmd.Writer, client, teamRequest{Action: "reply", Ref: ref, Lease: cmd.String("lease"), Message: &message})
+	}
+	if cmd.IsSet("lease") {
+		return errors.New("--lease requires a joined team clone")
+	}
 	instance, err := openRuntime()
 	if err != nil {
 		return err
@@ -186,6 +291,9 @@ func Decide(ctx context.Context, cmd *cli.Command) error {
 	if retry || reject {
 		id, err = instance.service.ResolvePackage(ctx, ref, reject)
 	} else {
+		if err := instance.store.RequireLocalMessage(ctx, ref); err != nil {
+			return err
+		}
 		var message entity.Message
 		message, err = readMessage(cmd)
 		if err == nil {

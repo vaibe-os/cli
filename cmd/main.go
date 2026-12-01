@@ -42,6 +42,26 @@ func main() {
 						&cli.StringFlag{Name: "listen", Usage: "Override the instance HTTPS listen address"}), Action: network.Serve},
 					{Name: "sync", Usage: "Send queued messages and receive relay mail", Flags: networkTLSFlags(
 						&cli.BoolFlag{Name: "watch", Usage: "Keep synchronizing until stopped"}), Action: network.Sync},
+					{Name: "team", Usage: "Share a team instance's mailbox across Git clones", Commands: []*cli.Command{
+						{Name: "init", Usage: "Enable the shared mailbox on the server checkout", Flags: []cli.Flag{
+							&cli.StringFlag{Name: "listen", Usage: "Team API listen address (default 127.0.0.1:8435)"},
+							&cli.StringFlag{Name: "endpoint", Usage: "Team API HTTPS origin reachable by member devices"},
+						}, Action: network.TeamInit},
+						{Name: "serve", Usage: "Run the shared mailbox HTTPS API", Action: network.TeamServe},
+						{Name: "invite", Usage: "Invite a new member with a one-time link", ArgsUsage: "<name>", Action: network.TeamInvite},
+						{Name: "invite-device", Usage: "Invite another device for an existing member", ArgsUsage: "<member-id>", Action: network.TeamInviteDevice},
+						{Name: "join", Usage: "Enroll this clone with a team invitation", ArgsUsage: "<invitation>", Action: network.TeamJoin},
+						{Name: "members", Usage: "List team members and, on the server, devices and publication status", Action: network.TeamMembers},
+						{Name: "publish", Usage: "Publish a member to connected coordinator peers", ArgsUsage: "<member-id>", Flags: []cli.Flag{
+							&cli.BoolFlag{Name: "off", Usage: "Remove the member from the external directory"},
+						}, Action: network.TeamPublish},
+						{Name: "admin", Usage: "Grant a member team assignment privileges", ArgsUsage: "<member-id>", Flags: []cli.Flag{
+							&cli.BoolFlag{Name: "off", Usage: "Remove team assignment privileges"},
+						}, Action: network.TeamAdmin},
+						{Name: "revoke", Usage: "Revoke a member or device", ArgsUsage: "<id>", Flags: []cli.Flag{
+							&cli.BoolFlag{Name: "device", Usage: "Revoke this device only"},
+						}, Action: network.TeamRevoke},
+					}},
 					{Name: "relay", Usage: "Operate a store-and-forward relay", Commands: []*cli.Command{
 						{Name: "init", Usage: "Initialize a coordinator", Flags: []cli.Flag{
 							relayStateFlag(),
@@ -76,18 +96,28 @@ func main() {
 				Name: "message", Usage: "Send and review inter-instance messages",
 				Commands: []*cli.Command{
 					{Name: "types", Usage: "List registered application message types", Action: network.Types},
-					{Name: "send", Usage: "Queue an application message", ArgsUsage: "<peer-id>", Flags: messagePayloadFlags(), Action: network.Send},
+					{Name: "send", Usage: "Queue an application message", ArgsUsage: "<peer-id>", Flags: append(messagePayloadFlags(),
+						&cli.StringFlag{Name: "visibility", Usage: "Recipient's team visibility: general, assigned or private"},
+						&cli.StringFlag{Name: "member", Usage: "Published recipient team member ID for assigned or private visibility"},
+						&cli.StringFlag{Name: "operation-id", Usage: "Reuse a UUID to retry a team send without duplicating it"}), Action: network.Send},
 					{Name: "inbox", Usage: "List inbound messages", Action: network.Inbox},
 					{Name: "outbox", Usage: "List outbound messages and delivery status", Action: network.Outbox},
 					{Name: "show", Usage: "Read a message from the inbox", ArgsUsage: "<message-id>", Flags: []cli.Flag{
 						&cli.StringFlag{Name: "sender", Usage: "Disambiguate the ID by sender"},
 					}, Action: network.Show},
-					{Name: "claim", Usage: "Reserve a message for work in a local project", ArgsUsage: "<message-id>", Flags: []cli.Flag{
+					{Name: "claim", Usage: "Reserve an inbox message for review", ArgsUsage: "<message-id>", Flags: []cli.Flag{
 						&cli.StringFlag{Name: "sender", Usage: "Disambiguate the ID by sender"},
-						&cli.StringFlag{Name: "project", Required: true, Usage: "Existing local project directory name"},
+						&cli.StringFlag{Name: "project", Usage: "Existing local project directory name"},
 					}, Action: network.Claim},
+					{Name: "assign", Usage: "Set a shared message's assignee", ArgsUsage: "<message-id>", Flags: []cli.Flag{
+						&cli.StringFlag{Name: "sender", Usage: "Disambiguate the origin instance"},
+						&cli.StringFlag{Name: "member", Required: true, Usage: "New assignee's team member ID"},
+					}, Action: network.Assign},
+					{Name: "renew", Usage: "Extend this device's review lease", ArgsUsage: "<message-id>", Flags: messageLeaseFlags(), Action: network.Renew},
+					{Name: "release", Usage: "Release this device's review lease", ArgsUsage: "<message-id>", Flags: messageLeaseFlags(), Action: network.Release},
 					{Name: "decide", Usage: "Resolve a pending package or send an application reply", ArgsUsage: "<message-id>", Flags: append(messagePayloadFlags(),
 						&cli.StringFlag{Name: "sender", Usage: "Disambiguate the ID by sender"},
+						&cli.StringFlag{Name: "lease", Usage: "Team review token returned by message claim"},
 						&cli.BoolFlag{Name: "retry-package", Usage: "Recheck the type after installing the package"},
 						&cli.BoolFlag{Name: "reject-package", Usage: "Decline installation and reject the message"}), Action: network.Decide},
 				},
@@ -177,5 +207,12 @@ func messagePayloadFlags() []cli.Flag {
 		&cli.StringFlag{Name: "type", Usage: "Declared application message type"},
 		&cli.IntFlag{Name: "version", Value: 1, Usage: "Payload schema version"},
 		&cli.StringFlag{Name: "file", Usage: "JSON payload file, or - for stdin"},
+	}
+}
+
+func messageLeaseFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{Name: "sender", Usage: "Disambiguate the origin instance"},
+		&cli.StringFlag{Name: "lease", Required: true, Usage: "Team review token returned by message claim"},
 	}
 }

@@ -77,6 +77,8 @@ appear in the `checks` array.
 Use `vaibe network init` to enroll an instance and `vaibe message` to send
 and review messages. See [Inter-instance networking](docs/network.md) for
 direct, relay, and full-mesh setup, package-defined types, and task proposals.
+Use the [shared team mailbox](docs/network.md#share-a-team-mailbox-across-git-clones)
+when several Git clones work under one network identity.
 
 ## Configure harnesses
 

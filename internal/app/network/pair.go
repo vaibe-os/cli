@@ -23,6 +23,7 @@ import (
 
 	"vaibe-os/cli/internal/adapters/repository"
 	driver "vaibe-os/cli/internal/drivers/network"
+	"vaibe-os/cli/internal/entity"
 )
 
 const invitationTTL = 15 * time.Minute
@@ -316,24 +317,33 @@ func writePrivateJSON(filename string, value any) error {
 	return os.Rename(file.Name(), filename)
 }
 
-func Peers(_ context.Context, cmd *cli.Command) error {
+func Peers(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network peers")
+	}
+	if handled, err := runTeamRequest(ctx, cmd.Writer, teamRequest{Action: "peers"}); handled || err != nil {
+		return err
 	}
 	instance, err := openRuntime()
 	if err != nil {
 		return err
 	}
 	defer instance.store.Close()
-	type peerView struct {
-		Name     string `json:"name,omitempty"`
-		Summary  string `json:"summary,omitempty"`
-		Endpoint string `json:"endpoint,omitempty"`
-		ViaRelay bool   `json:"via_relay,omitempty"`
-	}
+	return writeJSON(cmd.Writer, instance.peerViews())
+}
+
+func (instance *runtime) peerViews() map[string]peerView {
 	result := make(map[string]peerView, len(instance.peerDirectory))
 	for id, peer := range instance.peerDirectory {
-		result[id] = peerView{Name: peer.Name, Summary: peer.Summary, Endpoint: peer.Endpoint, ViaRelay: peer.ViaRelay}
+		result[id] = peerView{Name: peer.Name, Summary: peer.Summary, Endpoint: peer.Endpoint, ViaRelay: peer.ViaRelay, Members: instance.peerMembers[id]}
 	}
-	return writeJSON(cmd.Writer, result)
+	return result
+}
+
+type peerView struct {
+	Members  []entity.TeamMember `json:"members,omitempty"`
+	Name     string              `json:"name,omitempty"`
+	Summary  string              `json:"summary,omitempty"`
+	Endpoint string              `json:"endpoint,omitempty"`
+	ViaRelay bool                `json:"via_relay,omitempty"`
 }

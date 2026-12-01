@@ -11,16 +11,21 @@ var (
 	ErrMessageNotFound = errors.New("message not found")
 	ErrMessageConflict = errors.New("message ID already exists with different content")
 	ErrInvalidMessage  = errors.New("invalid network message")
+	ErrTeamRecipient   = errors.New("recipient unavailable")
+	ErrTeamAccess      = errors.New("team access denied")
+	ErrTeamConflict    = errors.New("team mailbox state changed or lease is unavailable")
 	ErrMailboxFull     = errors.New("recipient mailbox is full")
 )
 
 const (
-	MessageLimit    = 256 << 10
-	MessageTTL      = 7 * 24 * time.Hour
-	ProtocolPackage = "vaibe"
-	ReceiptType     = "delivery.receipt"
-	RejectionType   = "message.rejected"
-	TypeVersion     = 1
+	MessageLimit        = 256 << 10
+	MessageTTL          = 7 * 24 * time.Hour
+	EnvelopeVersion     = 1
+	TeamEnvelopeVersion = 2
+	ProtocolPackage     = "vaibe"
+	ReceiptType         = "delivery.receipt"
+	RejectionType       = "message.rejected"
+	TypeVersion         = 1
 
 	Queued          = "queued"
 	Relayed         = "relayed"
@@ -53,17 +58,19 @@ type MessageRef struct {
 }
 
 type RelayPeer struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Summary       string `json:"summary,omitempty"`
-	SigningKey    string `json:"signing_key"`
-	EncryptionKey string `json:"encryption_key"`
+	ID            string       `json:"id"`
+	Name          string       `json:"name"`
+	Summary       string       `json:"summary,omitempty"`
+	SigningKey    string       `json:"signing_key"`
+	EncryptionKey string       `json:"encryption_key"`
+	Members       []TeamMember `json:"members,omitempty"`
 }
 
 type Message struct {
 	MessageType
 	Payload json.RawMessage `json:"payload"`
 	ReplyTo *MessageRef     `json:"reply_to,omitempty"`
+	Address *TeamAddress    `json:"team_address,omitempty"`
 }
 
 type Envelope struct {
@@ -76,13 +83,15 @@ type Envelope struct {
 }
 
 type MessageRecord struct {
-	Envelope Envelope    `json:"-"`
-	Wire     string      `json:"-"`
-	Digest   string      `json:"-"`
-	Type     MessageType `json:"message_type"`
-	State    string      `json:"status"`
-	Reason   string      `json:"reason,omitempty"`
-	ResultID string      `json:"result_message_id,omitempty"`
-	Project  string      `json:"review_project,omitempty"`
-	Attempts int         `json:"-"`
+	Envelope Envelope     `json:"-"`
+	Wire     string       `json:"-"`
+	Digest   string       `json:"-"`
+	Type     MessageType  `json:"message_type"`
+	State    string       `json:"status"`
+	Reason   string       `json:"reason,omitempty"`
+	ResultID string       `json:"result_message_id,omitempty"`
+	Project  string       `json:"review_project,omitempty"`
+	Attempts int          `json:"-"`
+	Address  *TeamAddress `json:"-"`
+	ReplyTo  *MessageRef  `json:"-"`
 }

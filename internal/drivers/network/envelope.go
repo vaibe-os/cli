@@ -125,7 +125,7 @@ func Verify(wire string, keyFor func(string) (string, bool)) (entity.Envelope, e
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return envelope, errors.New("invalid envelope")
 	}
-	if envelope.Version != 1 || !ValidID(envelope.ID) || !ValidID(envelope.Sender) || !ValidID(envelope.Recipient) ||
+	if (envelope.Version != entity.EnvelopeVersion && envelope.Version != entity.TeamEnvelopeVersion) || !ValidID(envelope.ID) || !ValidID(envelope.Sender) || !ValidID(envelope.Recipient) ||
 		envelope.Sender == envelope.Recipient || envelope.ExpiresAt.IsZero() || len(envelope.Ciphertext) == 0 {
 		return envelope, errors.New("invalid envelope metadata")
 	}
@@ -173,6 +173,9 @@ func (identity Identity) Open(envelope entity.Envelope) (entity.Message, error) 
 	}
 	if !message.MessageType.Valid() || len(message.Payload) == 0 {
 		return message, errors.New("invalid message type or missing payload")
+	}
+	if (message.Address != nil) != (envelope.Version == entity.TeamEnvelopeVersion) {
+		return message, errors.New("team address requires a team envelope")
 	}
 	if message.ReplyTo != nil && (!ValidID(message.ReplyTo.ID) || !ValidID(message.ReplyTo.Sender)) {
 		return message, errors.New("invalid reply reference")

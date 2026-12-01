@@ -67,3 +67,39 @@ func identityForTest(t *testing.T) Identity {
 	}
 	return identity
 }
+
+func TestTeamAddressRequiresTeamEnvelope(t *testing.T) {
+	sender, recipient := identityForTest(t), identityForTest(t)
+	signing, _, err := sender.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, encryption, err := recipient.PublicKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := entity.TeamAddress{Visibility: entity.TeamPrivate, MemberID: uuid.NewString()}
+	message := entity.Message{
+		MessageType: entity.MessageType{Package: "core", Name: "agent.prompt", Version: 1},
+		Payload:     json.RawMessage(`{"prompt":"A private request"}`),
+		Address:     &address,
+	}
+	header := entity.Envelope{Version: entity.TeamEnvelopeVersion, ID: uuid.NewString(), Sender: sender.ID,
+		Recipient: recipient.ID, ExpiresAt: time.Now().Add(time.Hour)}
+	wire, err := sender.Seal(header, message, encryption)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet, err := Verify(wire, func(id string) (string, bool) { return signing, id == sender.ID })
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := recipient.Open(packet)
+	if err != nil || opened.Address == nil || *opened.Address != address {
+		t.Fatalf("Open = %+v, %v", opened, err)
+	}
+	packet.Version = entity.EnvelopeVersion
+	if _, err := recipient.Open(packet); err == nil {
+		t.Fatal("addressed message was accepted as an ordinary envelope")
+	}
+}

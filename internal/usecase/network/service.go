@@ -56,17 +56,21 @@ func (service Service) signingKey(id string) (string, bool) {
 }
 
 func (service Service) Send(ctx context.Context, recipient string, message entity.Message) (string, error) {
-	if message.ReplyTo != nil || message.Package == entity.ProtocolPackage {
-		return "", errors.New("use message decide to send a reply; protocol message types are reserved")
-	}
-	if err := service.validateOutgoing(message); err != nil {
-		return "", err
-	}
-	record, err := service.outbound(recipient, message)
+	record, err := service.PrepareSend(recipient, message)
 	if err != nil {
 		return "", err
 	}
 	return record.Envelope.ID, service.Store.Enqueue(ctx, record)
+}
+
+func (service Service) PrepareSend(recipient string, message entity.Message) (entity.MessageRecord, error) {
+	if message.ReplyTo != nil || message.Package == entity.ProtocolPackage {
+		return entity.MessageRecord{}, errors.New("use message decide to send a reply; protocol message types are reserved")
+	}
+	if err := service.validateOutgoing(message); err != nil {
+		return entity.MessageRecord{}, err
+	}
+	return service.outbound(recipient, message)
 }
 
 func (service Service) validateOutgoing(message entity.Message) error {
@@ -86,8 +90,11 @@ func (service Service) outbound(recipient string, message entity.Message) (entit
 		return entity.MessageRecord{}, errors.New("recipient is not a trusted peer")
 	}
 	envelope := entity.Envelope{
-		Version: 1, ID: uuid.NewString(), Sender: service.ID, Recipient: recipient,
+		Version: entity.EnvelopeVersion, ID: uuid.NewString(), Sender: service.ID, Recipient: recipient,
 		ExpiresAt: time.Now().UTC().Truncate(time.Second).Add(entity.MessageTTL),
+	}
+	if message.Address != nil {
+		envelope.Version = entity.TeamEnvelopeVersion
 	}
 	wire, err := service.Codec.Seal(envelope, message, peer.Encryption)
 	if err != nil {
@@ -117,6 +124,9 @@ func (service Service) Receive(ctx context.Context, wire string, expected entity
 		Envelope: envelope, Wire: wire, Digest: Digest(wire), Type: message.MessageType, State: entity.Delivered,
 	}
 	if message.Package == entity.ProtocolPackage {
+		if message.Address != nil {
+			return entity.ErrInvalidMessage
+		}
 		return service.receiveControl(ctx, record, message)
 	}
 	if message.ReplyTo != nil {
@@ -133,6 +143,7 @@ func (service Service) Receive(ctx context.Context, wire string, expected entity
 			return fmt.Errorf("%w: reply does not match the original recipient and package", entity.ErrInvalidMessage)
 		}
 	}
+	record.Address, record.ReplyTo = message.Address, message.ReplyTo
 	known, err := service.Validate(message.MessageType, message.Payload)
 	if err != nil && !known {
 		return err
@@ -141,7 +152,7 @@ func (service Service) Receive(ctx context.Context, wire string, expected entity
 	switch {
 	case !known:
 		record.State = entity.AwaitingPackage
-		return service.Store.Receive(ctx, record, nil, nil, "", "")
+		return service.receiveApplication(ctx, record, nil)
 	case err != nil:
 		kind, reason = entity.RejectionType, "invalid-payload"
 		record.State, record.Reason, record.Wire = entity.Rejected, reason, ""
@@ -150,7 +161,20 @@ func (service Service) Receive(ctx context.Context, wire string, expected entity
 	if err != nil {
 		return err
 	}
-	return service.Store.Receive(ctx, record, &response, nil, "", "")
+	return service.receiveApplication(ctx, record, &response)
+}
+
+func (service Service) receiveApplication(ctx context.Context, record entity.MessageRecord, response *entity.MessageRecord) error {
+	err := service.Store.Receive(ctx, record, response, nil, "", "")
+	if !errors.Is(err, entity.ErrTeamRecipient) {
+		return err
+	}
+	rejection, err := service.control(record.Envelope, entity.RejectionType, "recipient-unavailable")
+	if err != nil {
+		return err
+	}
+	record.State, record.Reason, record.Wire = entity.Rejected, "recipient-unavailable", ""
+	return service.Store.Receive(ctx, record, &rejection, nil, "", "")
 }
 
 func (service Service) control(envelope entity.Envelope, kind, reason string) (entity.MessageRecord, error) {
@@ -184,7 +208,7 @@ func (service Service) receiveControl(ctx context.Context, record entity.Message
 		}
 		state = entity.Delivered
 	case entity.RejectionType:
-		if payload.Reason != "invalid-payload" && payload.Reason != "package-declined" {
+		if payload.Reason != "invalid-payload" && payload.Reason != "package-declined" && payload.Reason != "recipient-unavailable" {
 			return entity.ErrInvalidMessage
 		}
 		state = entity.Rejected
@@ -254,26 +278,31 @@ func (service Service) Reply(ctx context.Context, ref entity.MessageRef, message
 	if record.State == entity.Processed {
 		return record.ResultID, nil
 	}
-	if (record.State != entity.Delivered && record.State != entity.Reviewing) ||
-		message.Package != record.Type.Package || message.Package == entity.ProtocolPackage {
-		return "", errors.New("reply requires a delivered message and a registered type from the same package")
-	}
-	original, err := service.View(record)
-	if err != nil {
-		return "", err
-	}
-	if original.ReplyTo != nil {
-		return "", errors.New("message is already a reply")
-	}
-	if err := service.validateOutgoing(message); err != nil {
-		return "", err
-	}
-	message.ReplyTo = &entity.MessageRef{Sender: record.Envelope.Sender, ID: record.Envelope.ID}
-	response, err := service.outbound(record.Envelope.Sender, message)
+	response, err := service.PrepareReply(record, message)
 	if err != nil {
 		return "", err
 	}
 	return service.Store.Transition(ctx, record, entity.Processed, "", &response)
+}
+
+func (service Service) PrepareReply(record entity.MessageRecord, message entity.Message) (entity.MessageRecord, error) {
+	if (record.State != entity.Delivered && record.State != entity.Reviewing) ||
+		message.Package != record.Type.Package || message.Package == entity.ProtocolPackage ||
+		message.Address != nil || message.ReplyTo != nil {
+		return entity.MessageRecord{}, errors.New("reply requires a delivered message and a registered type from the same package")
+	}
+	original, err := service.View(record)
+	if err != nil {
+		return entity.MessageRecord{}, err
+	}
+	if original.ReplyTo != nil {
+		return entity.MessageRecord{}, errors.New("message is already a reply")
+	}
+	if err := service.validateOutgoing(message); err != nil {
+		return entity.MessageRecord{}, err
+	}
+	message.ReplyTo = &entity.MessageRef{Sender: record.Envelope.Sender, ID: record.Envelope.ID}
+	return service.outbound(record.Envelope.Sender, message)
 }
 
 func (service Service) Claim(ctx context.Context, ref entity.MessageRef, project string) error {
