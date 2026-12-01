@@ -133,7 +133,12 @@ source the user supplies. Recheck with
 `vaibe message decide --sender SENDER_UUID --retry-package MESSAGE_UUID`.
 Use `--reject-package` if the user declines installation.
 
-The project-manager package defines the proposal and result message types.
+Core supplies `agent.prompt` for requests and `agent.prompt.reply` for linked
+answers. In the receiving instance, `network-inbox` asks the local user to
+approve the work and the answer before it shares anything.
+
+The project-manager package defines `task.proposal` and
+`task.proposal.result` for tracked work.
 Its review guide explains how to turn an accepted proposal into a local task
 and send the result. The task retains its original message identity.
 `message claim` reserves that proposal for one local project while the agent
