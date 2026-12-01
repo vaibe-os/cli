@@ -119,10 +119,22 @@ func TestOverlappingIsolationsOnlyAllowDirectCommonMembership(t *testing.T) {
 					if err := store.Join(ctx, token, RelayMember{ID: id, SigningKey: "key-" + id, Fingerprint: "cert-" + id}); err != nil {
 						t.Fatal(err)
 					}
+					if err := store.PublishPeer(ctx, entity.RelayPeer{ID: id, Name: id, SigningKey: "key-" + id, EncryptionKey: "encryption-" + id}); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			scoped := IsolatedRelayMailbox{Store: store}
 			for _, pair := range test.blocked {
+				directory, err := store.Peers(ctx, pair[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, peer := range directory {
+					if peer.ID == pair[1] {
+						t.Fatalf("%s discovered isolated peer %s", pair[0], pair[1])
+					}
+				}
 				msg := entity.Envelope{ID: "blocked", Sender: pair[0], Recipient: pair[1], ExpiresAt: expires}
 				if err := scoped.Put(ctx, msg, "blocked", "digest"); !errors.Is(err, entity.ErrInvalidMessage) {
 					t.Fatalf("%s to %s must be isolated, got %v", pair[0], pair[1], err)
@@ -141,6 +153,17 @@ func TestOverlappingIsolationsOnlyAllowDirectCommonMembership(t *testing.T) {
 				}
 			}
 			for _, pair := range test.allowed {
+				directory, err := store.Peers(ctx, pair[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, peer := range directory {
+					found = found || peer.ID == pair[1]
+				}
+				if !found {
+					t.Fatalf("%s did not discover %s", pair[0], pair[1])
+				}
 				msg := entity.Envelope{ID: pair[0] + pair[1], Sender: pair[0], Recipient: pair[1], ExpiresAt: expires}
 				if err := scoped.Put(ctx, msg, "allowed", "digest"); err != nil {
 					t.Fatalf("%s to %s should work: %v", pair[0], pair[1], err)
@@ -162,5 +185,54 @@ func TestOverlappingIsolationsOnlyAllowDirectCommonMembership(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUnscopedRelayClosesWhenFirstIsolationIsCreated(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenRelayStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := t.Context()
+	expires := time.Now().Add(time.Hour)
+	for _, name := range []string{"alice", "bob"} {
+		if err := store.Invite(ctx, "", name, expires); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Join(ctx, name, RelayMember{ID: name, SigningKey: "key-" + name, Fingerprint: "cert-" + name}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PublishPeer(ctx, entity.RelayPeer{ID: name, Name: name, SigningKey: "key-" + name, EncryptionKey: "encryption-" + name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	directory, err := store.Peers(ctx, "alice")
+	if err != nil || len(directory) != 1 || directory[0].ID != "bob" {
+		t.Fatalf("unscoped directory = %+v, %v", directory, err)
+	}
+	mailbox := IsolatedRelayMailbox{Store: store}
+	message := entity.Envelope{ID: "first", Sender: "alice", Recipient: "bob", ExpiresAt: expires}
+	if err := mailbox.Put(ctx, message, "encrypted envelope", "digest"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Invite(ctx, "", "pending", expires); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateIsolation(ctx, "team"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Invite(ctx, "", "new", expires); !errors.Is(err, ErrRelayIsolationRequired) {
+		t.Fatalf("open invite = %v", err)
+	}
+	if err := store.Join(ctx, "pending", RelayMember{ID: "outsider", SigningKey: "unknown", Fingerprint: "unknown"}); !errors.Is(err, ErrRelayInvitationUnavailable) {
+		t.Fatalf("old invite = %v", err)
+	}
+	if directory, err := store.Peers(ctx, "alice"); err != nil || len(directory) != 0 {
+		t.Fatalf("isolation still reveals peers: %+v, %v", directory, err)
+	}
+	if messages, err := mailbox.Mailbox(ctx, "bob"); err != nil || len(messages) != 0 {
+		t.Fatalf("isolation still reveals messages: %+v, %v", messages, err)
 	}
 }

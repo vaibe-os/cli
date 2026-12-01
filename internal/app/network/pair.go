@@ -320,25 +320,19 @@ func Peers(_ context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network peers")
 	}
-	root, err := instanceRoot()
+	instance, err := openRuntime()
 	if err != nil {
 		return err
 	}
-	config, err := (repository.Instances{}).Network(root)
-	if err != nil {
-		return err
-	}
-	if config == nil {
-		return errors.New("network is not initialized; run vaibe network init")
-	}
+	defer instance.store.Close()
 	type peerView struct {
 		Name     string `json:"name,omitempty"`
 		Summary  string `json:"summary,omitempty"`
 		Endpoint string `json:"endpoint,omitempty"`
 		ViaRelay bool   `json:"via_relay,omitempty"`
 	}
-	result := make(map[string]peerView, len(config.Peers))
-	for id, peer := range config.Peers {
+	result := make(map[string]peerView, len(instance.peerDirectory))
+	for id, peer := range instance.peerDirectory {
 		result[id] = peerView{Name: peer.Name, Summary: peer.Summary, Endpoint: peer.Endpoint, ViaRelay: peer.ViaRelay}
 	}
 	return writeJSON(cmd.Writer, result)

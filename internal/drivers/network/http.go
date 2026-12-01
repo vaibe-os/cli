@@ -114,7 +114,9 @@ func NewRelayTransport(config *tls.Config, routes map[string]Destination, relay,
 	}
 	for id, route := range routes {
 		if route.ViaRelay {
-			transport.peers[id] = transport.relay
+			if transport.relay.client != nil {
+				transport.peers[id] = transport.relay
+			}
 		} else {
 			transport.peers[id] = destination{endpoint: route.Endpoint, client: newClient(config, id, route.Fingerprint)}
 		}
@@ -173,6 +175,16 @@ func (transport *HTTPTransport) Pull(ctx context.Context) ([]usecase.MailboxItem
 	return items, err
 }
 
+func (transport *HTTPTransport) RelayPeers(ctx context.Context, profile entity.RelayPeer) ([]entity.RelayPeer, error) {
+	data, err := json.Marshal(profile)
+	if err != nil {
+		return nil, err
+	}
+	var peers []entity.RelayPeer
+	err = transport.relay.request(ctx, http.MethodPost, "/v1/peers", string(data), &peers)
+	return peers, err
+}
+
 func (transport *HTTPTransport) Acknowledge(ctx context.Context, ref entity.MessageRef) error {
 	if !ValidID(ref.Sender) || !ValidID(ref.ID) {
 		return errors.New("invalid mailbox reference")
@@ -187,6 +199,8 @@ func (next destination) request(ctx context.Context, method, path, body string, 
 	}
 	if method == http.MethodPut {
 		req.Header.Set("Content-Type", "application/jose")
+	} else if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	res, err := next.client.Do(req)
 	if err != nil {

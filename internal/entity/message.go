@@ -52,6 +52,14 @@ type MessageRef struct {
 	ID     string `json:"message_id"`
 }
 
+type RelayPeer struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Summary       string `json:"summary,omitempty"`
+	SigningKey    string `json:"signing_key"`
+	EncryptionKey string `json:"encryption_key"`
+}
+
 type Message struct {
 	MessageType
 	Payload json.RawMessage `json:"payload"`

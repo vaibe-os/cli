@@ -25,7 +25,12 @@ const messageTable = `CREATE TABLE IF NOT EXISTS messages (
 	attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY(direction, sender, id)
 );
-CREATE INDEX IF NOT EXISTS message_queue ON messages(direction, state, next_attempt, expires);`
+CREATE INDEX IF NOT EXISTS message_queue ON messages(direction, state, next_attempt, expires);
+CREATE TABLE IF NOT EXISTS relay_peer_cache (
+	relay_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, summary TEXT NOT NULL,
+	signing_key TEXT NOT NULL, encryption_key TEXT NOT NULL, available INTEGER NOT NULL,
+	PRIMARY KEY(relay_id,id)
+);`
 
 func openNetworkDB(filename, schema string) (*sql.DB, error) {
 	file, err := os.OpenFile(filename, os.O_CREATE|os.O_RDWR, 0o600)
@@ -63,6 +68,45 @@ func OpenNetworkStore(directory string) (*NetworkStore, error) {
 }
 
 func (store *NetworkStore) Close() error { return store.db.Close() }
+
+func (store *NetworkStore) ReplaceRelayPeers(ctx context.Context, relayID string, peers []entity.RelayPeer) error {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "UPDATE relay_peer_cache SET available=0 WHERE relay_id=? AND available=1", relayID); err != nil {
+		return err
+	}
+	for _, peer := range peers {
+		// Keep the first keys, including across periods without a common isolation.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO relay_peer_cache(relay_id,id,name,summary,signing_key,encryption_key,available)
+			VALUES(?,?,?,?,?,?,1) ON CONFLICT(relay_id,id) DO UPDATE SET name=excluded.name,summary=excluded.summary,available=1
+			WHERE signing_key=excluded.signing_key AND encryption_key=excluded.encryption_key`,
+			relayID, peer.ID, peer.Name, peer.Summary, peer.SigningKey, peer.EncryptionKey); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (store *NetworkStore) RelayPeers(ctx context.Context, relayID string) ([]entity.RelayPeer, error) {
+	rows, err := store.db.QueryContext(ctx, `SELECT id,name,summary,signing_key,encryption_key FROM relay_peer_cache
+		WHERE relay_id=? AND available=1`, relayID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	peers := []entity.RelayPeer{}
+	for rows.Next() {
+		var peer entity.RelayPeer
+		if err := rows.Scan(&peer.ID, &peer.Name, &peer.Summary, &peer.SigningKey, &peer.EncryptionKey); err != nil {
+			return nil, err
+		}
+		peers = append(peers, peer)
+	}
+	return peers, rows.Err()
+}
 
 type sqlExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)

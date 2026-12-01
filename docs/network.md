@@ -96,14 +96,12 @@ In each instance, run `vaibe network init` if needed and join with its own link:
 vaibe network relay join 'INVITATION_FROM_THE_COORDINATOR'
 ```
 
-For peers already paired directly, run `vaibe network relay route <peer-name>`
-on each side. The original direct endpoint stays available through
-`vaibe network relay route --direct <peer-name>`. For new peers with no direct
-connection, exchange public contact links using `vaibe network relay contact`
-and import the other instance's link with
-`vaibe network relay connect '<peer-contact-link>'`. Verify contact links over
-a trusted channel. The enrollment link authorizes access to the coordinator.
-The contact link establishes trust in the other instance's message keys.
+The coordinator provides the allowed peers and their public message keys when
+an instance joins and on each synchronization. Run `vaibe network peers` to
+see the local list. An already known peer's message keys stay pinned. Explicit
+direct routes keep their configuration. To switch such a peer, run
+`vaibe network relay route <peer-name>` on each side. Restore its saved direct
+route with `vaibe network relay route --direct <peer-name>`.
 
 Run `vaibe network start` in each instance. Restart an already running
 instance after switching between relay-only and direct networking.
@@ -126,10 +124,13 @@ isolation. Joining multiple isolations gives an instance access to its peers in
 those groups. The coordinator never combines those groups into a single group.
 
 `vaibe network relay isolation list` shows isolation names and member counts
-from the coordinator directory. Instances still use trusted peer contacts.
-The coordinator exposes no membership directory to participating instances.
-Existing managed coordinators require fresh invitations scoped to an isolation.
-Enrolled identities and their keys are retained when they join the isolation.
+from the coordinator directory. The peer lists sent to instances contain only
+members of their own shared isolations.
+
+On a coordinator without any isolation, run `vaibe network relay invite`
+without a name. All enrolled members can discover and message one another.
+Creating the first isolation closes this shared space. Issue new invitations
+into the desired groups. Previously enrolled identities and keys are retained.
 
 ## Run a topology
 

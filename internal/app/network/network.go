@@ -32,6 +32,7 @@ type runtime struct {
 	relayFingerprint string
 	listen           string
 	identity         driver.Identity
+	peerDirectory    map[string]repository.NetworkPeer
 }
 
 func instanceRoot() (string, error) {
@@ -179,6 +180,7 @@ func openRuntimeAt(root string) (*runtime, error) {
 	}
 	peers := make(map[string]usecase.PeerKeys)
 	routes := make(map[string]driver.Destination)
+	directory := make(map[string]repository.NetworkPeer)
 	for id, peer := range config.Peers {
 		if !driver.ValidID(id) || id == config.ID {
 			return nil, fmt.Errorf("invalid peer ID %q", id)
@@ -189,6 +191,11 @@ func openRuntimeAt(root string) (*runtime, error) {
 		if peer.Fingerprint != "" && !driver.ValidFingerprint(peer.Fingerprint) {
 			return nil, fmt.Errorf("invalid TLS fingerprint for direct peer %s", id)
 		}
+		if config.RelayID != "" && peer.ViaRelay {
+			// A managed coordinator decides which relay peers are currently visible.
+			continue
+		}
+		directory[id] = peer
 		peers[id] = usecase.PeerKeys{Signing: peer.SigningKey, Encryption: peer.EncryptionKey}
 		switch {
 		case peer.ViaRelay && relay != "":
@@ -207,6 +214,33 @@ func openRuntimeAt(root string) (*runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	if config.RelayID != "" {
+		discovered, err := store.RelayPeers(context.Background(), config.RelayID)
+		if err != nil {
+			store.Close()
+			return nil, err
+		}
+		for _, peer := range discovered {
+			if pinned, known := config.Peers[peer.ID]; known {
+				if pinned.SigningKey != peer.SigningKey || pinned.EncryptionKey != peer.EncryptionKey {
+					continue
+				}
+				if !pinned.ViaRelay {
+					if pinned.Name == "" {
+						pinned.Name = peer.Name
+					}
+					if pinned.Summary == "" {
+						pinned.Summary = peer.Summary
+					}
+					directory[peer.ID] = pinned
+					continue
+				}
+			}
+			directory[peer.ID] = repository.NetworkPeer{Name: peer.Name, Summary: peer.Summary, ViaRelay: true}
+			peers[peer.ID] = usecase.PeerKeys{Signing: peer.SigningKey, Encryption: peer.EncryptionKey}
+			routes[peer.ID] = driver.Destination{ViaRelay: true}
+		}
+	}
 	service := usecase.Service{ID: config.ID, Peers: peers, Codec: identity, Store: store,
 		Validate: func(key entity.MessageType, payload json.RawMessage) (bool, error) {
 			types, err := repository.LoadMessageTypes(root)
@@ -217,7 +251,7 @@ func openRuntimeAt(root string) (*runtime, error) {
 		},
 	}
 	return &runtime{root: root, service: service, store: store, routes: routes, relay: relay,
-		relayID: config.RelayID, relayFingerprint: config.RelayFingerprint, listen: config.Listen, identity: identity}, nil
+		relayID: config.RelayID, relayFingerprint: config.RelayFingerprint, listen: config.Listen, identity: identity, peerDirectory: directory}, nil
 }
 
 func privateDirectory(dir string) error {
@@ -402,9 +436,27 @@ func (instance *runtime) sync(ctx context.Context, cmd *cli.Command, config *tls
 			return err
 		}
 		defer active.store.Close()
+		var refreshErr error
+		if active.relayID != "" {
+			profile, err := active.relayProfile()
+			if err != nil {
+				return err
+			}
+			refreshErr = active.refreshRelayPeers(ctx, config, active.relay, active.relayID, active.relayFingerprint, profile)
+			if refreshErr == nil {
+				active, err = openRuntimeAt(instance.root)
+				if err != nil {
+					return err
+				}
+				defer active.store.Close()
+			} else {
+				// Relay mail needs a current directory to verify senders. Direct routes stay available.
+				active.relay = ""
+			}
+		}
 		transport := driver.NewRelayTransport(config, active.routes, active.relay, active.relayID, active.relayFingerprint)
 		defer transport.Close()
-		syncErr := active.service.Sync(ctx, transport)
+		syncErr := errors.Join(refreshErr, active.service.Sync(ctx, transport))
 		rows, err := instance.store.List(ctx, "in")
 		if err != nil {
 			return errors.Join(syncErr, err)

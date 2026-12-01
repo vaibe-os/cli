@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +22,7 @@ import (
 
 	"vaibe-os/cli/internal/adapters/repository"
 	driver "vaibe-os/cli/internal/drivers/network"
+	"vaibe-os/cli/internal/entity"
 	usecase "vaibe-os/cli/internal/usecase/network"
 )
 
@@ -128,8 +130,8 @@ func coordinatorTLS(dir, id string, cmd *cli.Command) (*tls.Config, error) {
 
 func RelayInvite(ctx context.Context, cmd *cli.Command) error {
 	isolation := cmd.Args().First()
-	if cmd.NArg() != 1 || !validIsolation.MatchString(isolation) {
-		return errors.New("usage: vaibe network relay invite <isolation>; create it with vaibe network relay isolation create")
+	if cmd.NArg() > 1 || (cmd.NArg() == 1 && !validIsolation.MatchString(isolation)) {
+		return errors.New("usage: vaibe network relay invite [<isolation>]")
 	}
 	dir, err := filepath.Abs(cmd.String("state-dir"))
 	if err != nil {
@@ -228,7 +230,7 @@ func RelayJoin(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	signing, _, err := instance.identity.PublicKeys()
+	profile, err := instance.relayProfile()
 	if err != nil {
 		return err
 	}
@@ -248,7 +250,10 @@ func RelayJoin(ctx context.Context, cmd *cli.Command) error {
 		return errors.New("instance is already configured for a different coordinator")
 	}
 	if err := driver.EnrollmentClient(ctx, config, origin, invite.ID, invite.Fingerprint, "/v1/enroll",
-		enrollment{Token: invite.Token, SigningKey: signing}); err != nil {
+		enrollment{Token: invite.Token, SigningKey: profile.SigningKey}); err != nil {
+		return err
+	}
+	if err := instance.refreshRelayPeers(ctx, config, origin, invite.ID, invite.Fingerprint, profile); err != nil {
 		return err
 	}
 	if err := repo.SetNetworkRelay(instance.root, origin, invite.ID, invite.Fingerprint); err != nil {
@@ -315,18 +320,91 @@ func managedRelay(store *repository.RelayStore, relayID string) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 		}
 	})
-	mux.Handle("/", driver.RelayRequests(repository.IsolatedRelayMailbox{Store: store}, func(ctx context.Context, id string) (string, bool) {
-		member, known, err := store.Member(ctx, id)
-		return member.SigningKey, known && err == nil
-	}, func(r *http.Request) string {
+	memberIdentity := func(r *http.Request) string {
 		id, _ := driver.RequestCertificate(r)
 		member, known, err := store.Member(r.Context(), id)
 		if err != nil || !known || !driver.TrustedCertificate(r, nil, member.Fingerprint) {
 			return ""
 		}
 		return id
-	}))
+	}
+	mux.HandleFunc("POST /v1/peers", func(w http.ResponseWriter, r *http.Request) {
+		id := memberIdentity(r)
+		if id == "" {
+			http.Error(w, "unknown TLS identity", http.StatusForbidden)
+			return
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, invitationLimit))
+		decoder.DisallowUnknownFields()
+		var profile entity.RelayPeer
+		var extra any
+		if err := decoder.Decode(&profile); err != nil || !errors.Is(decoder.Decode(&extra), io.EOF) ||
+			profile.ID != id || !validRelayProfile(profile) {
+			http.Error(w, "invalid peer profile", http.StatusBadRequest)
+			return
+		}
+		if err := store.PublishPeer(r.Context(), profile); err != nil {
+			if errors.Is(err, entity.ErrInvalidMessage) {
+				http.Error(w, "invalid peer identity", http.StatusForbidden)
+			} else {
+				http.Error(w, "coordinator storage unavailable; retry shortly", http.StatusServiceUnavailable)
+			}
+			return
+		}
+		peers, err := store.Peers(r.Context(), id)
+		if err != nil {
+			http.Error(w, "coordinator storage unavailable; retry shortly", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(peers)
+	})
+	mux.Handle("/", driver.RelayRequests(repository.IsolatedRelayMailbox{Store: store}, func(ctx context.Context, id string) (string, bool) {
+		member, known, err := store.Member(ctx, id)
+		return member.SigningKey, known && err == nil
+	}, memberIdentity))
 	return mux
+}
+
+func validRelayProfile(profile entity.RelayPeer) bool {
+	return driver.ValidID(profile.ID) && strings.TrimSpace(profile.Name) != "" && len(profile.Name) <= 256 &&
+		len(profile.Summary) <= 2000 && driver.ValidateKeys(profile.SigningKey, profile.EncryptionKey) == nil
+}
+
+func (instance *runtime) relayProfile() (entity.RelayPeer, error) {
+	name, summary, err := (repository.Instances{}).NetworkProfile(instance.root)
+	if err != nil {
+		return entity.RelayPeer{}, err
+	}
+	signing, encryption, err := instance.identity.PublicKeys()
+	if err != nil {
+		return entity.RelayPeer{}, err
+	}
+	profile := entity.RelayPeer{ID: instance.service.ID, Name: name, Summary: summary, SigningKey: signing, EncryptionKey: encryption}
+	if !validRelayProfile(profile) {
+		return entity.RelayPeer{}, errors.New("invalid local coordinator peer profile")
+	}
+	return profile, nil
+}
+
+func (instance *runtime) refreshRelayPeers(ctx context.Context, config *tls.Config, origin, id, fingerprint string, profile entity.RelayPeer) error {
+	transport := driver.NewRelayTransport(config, nil, origin, id, fingerprint)
+	defer transport.Close()
+	peers, err := transport.RelayPeers(ctx, profile)
+	if err != nil {
+		if errors.Is(err, entity.ErrInvalidMessage) {
+			err = errors.Join(err, instance.store.ReplaceRelayPeers(ctx, id, nil))
+		}
+		return fmt.Errorf("refresh coordinator peers: %w", err)
+	}
+	seen := make(map[string]bool, len(peers))
+	for _, peer := range peers {
+		if !validRelayProfile(peer) || peer.ID == profile.ID || seen[peer.ID] {
+			return errors.New("coordinator returned an invalid peer directory")
+		}
+		seen[peer.ID] = true
+	}
+	return instance.store.ReplaceRelayPeers(ctx, id, peers)
 }
 
 func printLink(out io.Writer, host, key string, payload any) error {
