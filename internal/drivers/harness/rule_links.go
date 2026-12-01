@@ -14,8 +14,12 @@ import (
 
 var markdownDestination = regexp.MustCompile(`\]\((<[^>\r\n]+>|[^\s()<>]+)`)
 
+func (profile profile) usesNativeRules(config entity.Harness) bool {
+	return config.UseRules && profile.ruleExtension != ""
+}
+
 func nativeRulePath(profile profile, config entity.Harness, resource entity.Resource) string {
-	if !config.UseRules || profile.ruleExtension == "" {
+	if !profile.usesNativeRules(config) {
 		return ""
 	}
 	filename := fmt.Sprintf("%d-%03d-%s%s", resource.RuleLayer, resource.RuleOrder, resource.Name, profile.ruleExtension)

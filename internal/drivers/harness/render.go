@@ -108,7 +108,7 @@ func (Renderer) Render(name string, config entity.Harness, resources []entity.Re
 			servers[resource.Name] = server
 		}
 	}
-	if sharedRules.Len() > 0 {
+	if !profile.usesNativeRules(config) {
 		files[profile.context] = entity.HarnessFile{Content: []byte("# vAIbe-OS rules\n\n" + sharedRules.String())}
 	}
 	if err := renderSettings(profile, servers, registeredRules, files); err != nil {

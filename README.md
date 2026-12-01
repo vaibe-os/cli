@@ -94,6 +94,11 @@ operate on the current instance. `add` enables a harness and preserves its
 options. Set `enabled: false` in `vaibe.yaml` to pause it. `del` removes its
 configuration.
 
+Omitted options default to `use_rules: false` and `use_full: false`.
+`install` creates the default instructions file for an enabled harness even
+when the instance provides only skills. With native rules enabled, each
+canonical rule generates a native rule file.
+
 ```yaml
 harnesses:
   cursor:
