@@ -18,7 +18,7 @@ type NetworkPeer struct {
 	Summary       string `yaml:"summary,omitempty" json:"summary,omitempty"`
 	SigningKey    string `yaml:"signing_key"`
 	EncryptionKey string `yaml:"encryption_key"`
-	Endpoint      string `yaml:"endpoint"`
+	Endpoint      string `yaml:"endpoint,omitempty"`
 	ViaRelay      bool   `yaml:"via_relay"`
 	Fingerprint   string `yaml:"tls_fingerprint,omitempty"`
 }
@@ -98,10 +98,64 @@ func (Instances) NetworkProfile(root string) (name, summary string, err error) {
 }
 
 type NetworkConfig struct {
-	ID       string                 `yaml:"id"`
-	Peers    map[string]NetworkPeer `yaml:"peers"`
-	RelayURL string                 `yaml:"relay_url"`
-	Listen   string                 `yaml:"listen"`
+	ID               string                 `yaml:"id"`
+	Peers            map[string]NetworkPeer `yaml:"peers"`
+	RelayURL         string                 `yaml:"relay_url"`
+	RelayID          string                 `yaml:"relay_id"`
+	RelayFingerprint string                 `yaml:"relay_fingerprint"`
+	Listen           string                 `yaml:"listen"`
+}
+
+func (Instances) SetNetworkRelay(root, endpoint, id, fingerprint string) error {
+	document, _, err := readInstance(root)
+	if err != nil {
+		return err
+	}
+	mapping := document.Content[0]
+	index := yamlKey(mapping, "network")
+	if index < 0 {
+		return errors.New("initialize the network first")
+	}
+	network := mapping.Content[index+1]
+	setNetworkValue(network, "relay_url", yamlString(endpoint))
+	setNetworkValue(network, "relay_id", yamlString(id))
+	setNetworkValue(network, "relay_fingerprint", yamlString(fingerprint))
+	return writeInstance(root, &document)
+}
+
+func (Instances) RouteNetworkPeer(root, id string, viaRelay bool) error {
+	document, _, err := readInstance(root)
+	if err != nil {
+		return err
+	}
+	mapping := document.Content[0]
+	index := yamlKey(mapping, "network")
+	if index < 0 {
+		return errors.New("initialize the network first")
+	}
+	network := mapping.Content[index+1]
+	if viaRelay && yamlKey(network, "relay_url") < 0 {
+		return errors.New("join a coordinator first")
+	}
+	index = yamlKey(network, "peers")
+	if index < 0 {
+		return errors.New("no configured peers")
+	}
+	peers := network.Content[index+1]
+	index = yamlKey(peers, id)
+	if index < 0 {
+		return errors.New("unknown peer")
+	}
+	peer := peers.Content[index+1]
+	if !viaRelay && yamlKey(peer, "endpoint") < 0 {
+		return errors.New("peer has no direct endpoint")
+	}
+	var flag yaml.Node
+	if err := flag.Encode(viaRelay); err != nil {
+		return err
+	}
+	setNetworkValue(peer, "via_relay", &flag)
+	return writeInstance(root, &document)
 }
 
 func (Instances) Network(root string) (*NetworkConfig, error) {

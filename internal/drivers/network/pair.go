@@ -109,13 +109,17 @@ func validatePin(certificate *x509.Certificate, fingerprint string, usage x509.E
 }
 
 func PairClient(ctx context.Context, config *tls.Config, remote, id, fingerprint string, payload any) error {
+	return EnrollmentClient(ctx, config, remote, id, fingerprint, "/v1/pair", payload)
+}
+
+func EnrollmentClient(ctx context.Context, config *tls.Config, remote, id, fingerprint, path string, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	client := newClient(config, id, fingerprint)
 	defer client.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, remote+"/v1/pair", bytes.NewReader(data))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, remote+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}

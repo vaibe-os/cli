@@ -104,9 +104,13 @@ type HTTPTransport struct {
 }
 
 func NewTransport(config *tls.Config, routes map[string]Destination, relay string) *HTTPTransport {
+	return NewRelayTransport(config, routes, relay, "", "")
+}
+
+func NewRelayTransport(config *tls.Config, routes map[string]Destination, relay, relayID, relayFingerprint string) *HTTPTransport {
 	transport := &HTTPTransport{peers: make(map[string]destination)}
 	if relay != "" {
-		transport.relay = destination{endpoint: relay, client: newClient(config, "", "")}
+		transport.relay = destination{endpoint: relay, client: newClient(config, relayID, relayFingerprint)}
 	}
 	for id, route := range routes {
 		if route.ViaRelay {
@@ -124,9 +128,9 @@ func newClient(base *tls.Config, peer, fingerprint string) *http.Client {
 		// The invitation pins the exact certificate and the callback verifies it.
 		config.InsecureSkipVerify = true
 	}
-	if peer != "" {
+	if peer != "" || fingerprint != "" {
 		config.VerifyConnection = func(state tls.ConnectionState) error {
-			if len(state.PeerCertificates) == 0 || certificateID(state.PeerCertificates[0]) != peer {
+			if len(state.PeerCertificates) == 0 || (peer != "" && certificateID(state.PeerCertificates[0]) != peer) {
 				return errors.New("remote certificate does not match the peer instance")
 			}
 			if fingerprint != "" {
@@ -246,6 +250,20 @@ type RelayMailbox interface {
 }
 
 func RelayHandler(store RelayMailbox, members map[string]string) http.Handler {
+	signingKey := func(_ context.Context, id string) (string, bool) {
+		value, found := members[id]
+		return value, found
+	}
+	return RelayRequests(store, signingKey, func(r *http.Request) string {
+		id := clientIdentity(r)
+		if _, ok := members[id]; !ok {
+			return ""
+		}
+		return id
+	})
+}
+
+func RelayRequests(store RelayMailbox, signingKey func(context.Context, string) (string, bool), identity func(*http.Request) string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/messages", func(w http.ResponseWriter, r *http.Request) {
 		wire, err := readEnvelope(w, r)
@@ -254,12 +272,11 @@ func RelayHandler(store RelayMailbox, members map[string]string) http.Handler {
 			return
 		}
 		packet, err := Verify(wire, func(id string) (string, bool) {
-			value, ok := members[id]
-			return value, ok
+			return signingKey(r.Context(), id)
 		})
-		_, recipientKnown := members[packet.Recipient]
+		_, recipientKnown := signingKey(r.Context(), packet.Recipient)
 		now := time.Now()
-		if err != nil || packet.Sender != clientIdentity(r) || !recipientKnown ||
+		if err != nil || packet.Sender != identity(r) || !recipientKnown ||
 			!packet.ExpiresAt.After(now) || packet.ExpiresAt.After(now.Add(entity.MessageTTL+time.Minute)) {
 			writeResult(w, entity.ErrInvalidMessage)
 			return
@@ -267,7 +284,7 @@ func RelayHandler(store RelayMailbox, members map[string]string) http.Handler {
 		writeResult(w, store.Put(r.Context(), packet, wire, usecase.Digest(wire)))
 	})
 	mux.HandleFunc("GET /v1/mailbox", func(w http.ResponseWriter, r *http.Request) {
-		batch, err := store.Mailbox(r.Context(), clientIdentity(r))
+		batch, err := store.Mailbox(r.Context(), identity(r))
 		if err != nil {
 			writeResult(w, err)
 			return
@@ -281,10 +298,10 @@ func RelayHandler(store RelayMailbox, members map[string]string) http.Handler {
 			writeResult(w, entity.ErrInvalidMessage)
 			return
 		}
-		writeResult(w, store.Acknowledge(r.Context(), clientIdentity(r), ref))
+		writeResult(w, store.Acknowledge(r.Context(), identity(r), ref))
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, found := members[clientIdentity(r)]; !found {
+		if id := identity(r); id == "" {
 			http.Error(w, "unknown TLS identity", http.StatusForbidden)
 			return
 		}
@@ -316,7 +333,11 @@ func writeResult(w http.ResponseWriter, err error) {
 }
 
 func Serve(ctx context.Context, address string, config *tls.Config, handler http.Handler) error {
-	return serve(ctx, address, config, handler, tls.RequireAndVerifyClientCert, nil)
+	return ServeWithReady(ctx, address, config, handler, nil)
+}
+
+func ServeWithReady(ctx context.Context, address string, config *tls.Config, handler http.Handler, ready func() error) error {
+	return serve(ctx, address, config, handler, tls.RequireAndVerifyClientCert, ready)
 }
 
 func ServePeers(ctx context.Context, address string, config *tls.Config, handler http.Handler, ready func() error) error {

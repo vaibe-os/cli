@@ -73,15 +73,79 @@ via `VAIBE_TLS_CERT`, `VAIBE_TLS_KEY`, and `VAIBE_TLS_CA` or the corresponding
 environment variables. Keep the CA signing key and TLS private keys outside
 version control.
 
+## Connect instances through a coordinator
+
+The coordinator uses its own directory and can run without an instance.
+In that directory, initialize it and start it in the background.
+
+```sh
+vaibe network relay init
+vaibe network relay isolation create team
+vaibe network relay start
+```
+
+Run `vaibe network relay invite team` once per instance. Share each printed link
+privately with its intended recipient. A link expires after 15 minutes
+and admits one instance to the named isolation. On different hosts, initialize the coordinator with
+a reachable LAN or VPN address using `--listen`. When binding to a wildcard
+or using a different public address, set its HTTPS origin with `--endpoint`.
+
+In each instance, run `vaibe network init` if needed and join with its own link:
+
+```sh
+vaibe network relay join 'INVITATION_FROM_THE_COORDINATOR'
+```
+
+For peers already paired directly, run `vaibe network relay route <peer-name>`
+on each side. The original direct endpoint stays available through
+`vaibe network relay route --direct <peer-name>`. For new peers with no direct
+connection, exchange public contact links using `vaibe network relay contact`
+and import the other instance's link with
+`vaibe network relay connect '<peer-contact-link>'`. Verify contact links over
+a trusted channel. The enrollment link authorizes access to the coordinator.
+The contact link establishes trust in the other instance's message keys.
+
+Run `vaibe network start` in each instance. Restart an already running
+instance after switching between relay-only and direct networking.
+Relay-only instances make outbound connections. The coordinator keeps
+encrypted messages for offline recipients until they synchronize or the
+messages expire. Stop it with `vaibe network relay stop` in the same directory.
+The coordinator writes its background log to `.vaibe-relay/relay.log`.
+Use `vaibe network relay serve` to run the listener in the foreground.
+
+### Overlapping isolations
+
+The managed coordinator accepts a message only when its sender and recipient
+share at least one isolation. An isolation can contain any number of instances.
+An instance can join multiple isolations using separate invitation links.
+
+For example, create `abc`, `ad`, and `dc` and invite A, B, and C into `abc`,
+A and D into `ad`, and D and C into `dc`. A, B, and C can exchange messages
+with one another. D can exchange messages with A and C. B and D have no common
+isolation. Joining multiple isolations gives an instance access to its peers in
+those groups. The coordinator never combines those groups into a single group.
+
+`vaibe network relay isolation list` shows isolation names and member counts
+from the coordinator directory. Instances still use trusted peer contacts.
+The coordinator exposes no membership directory to participating instances.
+Existing managed coordinators require fresh invitations scoped to an isolation.
+Enrolled identities and their keys are retained when they join the isolation.
+
 ## Run a topology
 
 | Topology | Configuration |
 | --- | --- |
 | Direct | Configure peer HTTPS origins and set `network.listen` on each host. Run `vaibe network start` in each instance for receiving and synchronization. |
-| Star | Run `vaibe network relay serve --listen <lan-ip>:8434 --config relay.yaml --state-dir /var/lib/vaibe-relay` on a separate server. In each instance set `network.relay_url` to the relay's HTTPS origin and set `via_relay: true` in the peer entry in place of `endpoint`. Run `vaibe network start` in each instance. Relay-only instances use outbound connections. |
+| Star | Run a coordinator and connect instances using its invitation links. |
 | Full mesh | Run the direct setup on each node. Configure both directions for every pair. |
 
-List the relay's allowed members and their Ed25519 public keys in `relay.yaml`.
+For a single manually administered CA-based relay group, list its members and
+their Ed25519 public keys in `relay.yaml`. Run
+`vaibe network relay serve --config relay.yaml --state-dir <dir>` with the TLS
+options under [Configure peers manually](#configure-peers-manually). Use a
+separate state directory for this mode.
+On each instance set `network.relay_url` and select `via_relay: true` for the
+appropriate peers.
 
 ```yaml
 members:

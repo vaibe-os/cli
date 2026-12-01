@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -37,12 +38,15 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network start [--foreground]")
 	}
-	if cmd.Bool("foreground") {
-		return runDaemon(ctx, cmd)
-	}
 	root, err := instanceRoot()
 	if err != nil {
 		return err
+	}
+	path, log := daemonStatePath(root), daemonLogPath(root)
+	if cmd.Bool("foreground") {
+		return runDaemon(ctx, path, func(ctx context.Context, ready func() error) error {
+			return runNetwork(ctx, cmd, ready)
+		})
 	}
 	instance, err := openRuntimeAt(root)
 	if err != nil {
@@ -59,9 +63,14 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	defer unlock()
-	err = controlDaemon(ctx, daemonStatePath(root), http.MethodGet)
+	return launchDaemon(ctx, cmd, root, path, log, "Network",
+		[]string{"network", "start", "--foreground"}, "listen", "tls-cert", "tls-key", "tls-ca")
+}
+
+func launchDaemon(ctx context.Context, cmd *cli.Command, workdir, path, logPath, label string, args []string, flags ...string) error {
+	err := controlDaemon(ctx, path, http.MethodGet)
 	if err == nil {
-		_, err = fmt.Fprintln(cmd.Writer, "Network is already running.")
+		_, err = fmt.Fprintf(cmd.Writer, "%s is already running.\n", label)
 		return err
 	}
 	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
@@ -71,8 +80,7 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	args := []string{"network", "start", "--foreground"}
-	for _, flag := range []string{"listen", "tls-cert", "tls-key", "tls-ca"} {
+	for _, flag := range flags {
 		if value := cmd.String(flag); value != "" {
 			if flag != "listen" {
 				value, err = filepath.Abs(value)
@@ -83,14 +91,14 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 			args = append(args, "--"+flag, value)
 		}
 	}
-	log, err := os.OpenFile(daemonLogPath(root), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer log.Close()
 
 	child := exec.Command(executable, args...)
-	child.Dir = root
+	child.Dir = workdir
 	child.Stdout, child.Stderr = log, log
 	detach(child)
 	if err := child.Start(); err != nil {
@@ -103,29 +111,24 @@ func Start(ctx context.Context, cmd *cli.Command) error {
 	ticker := time.NewTicker(60 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if controlDaemon(timeout, daemonStatePath(root), http.MethodGet) == nil {
-			_, err = fmt.Fprintf(cmd.Writer, "Network started. Log: %s\n", daemonLogPath(root))
+		if controlDaemon(timeout, path, http.MethodGet) == nil {
+			_, err = fmt.Fprintf(cmd.Writer, "%s started. Log: %s\n", label, logPath)
 			return err
 		}
 		select {
 		case err := <-done:
-			return fmt.Errorf("network failed to start; see %s: %v", daemonLogPath(root), err)
+			return fmt.Errorf("process failed to start; see %s: %v", logPath, err)
 		case <-timeout.Done():
 			_ = child.Process.Kill()
 			<-done
-			return fmt.Errorf("network did not become ready; see %s", daemonLogPath(root))
+			return fmt.Errorf("process did not become ready; see %s", logPath)
 		case <-ticker.C:
 		}
 	}
 }
 
-func runDaemon(ctx context.Context, cmd *cli.Command) error {
-	root, err := instanceRoot()
-	if err != nil {
-		return err
-	}
-	path := daemonStatePath(root)
-	err = controlDaemon(ctx, path, http.MethodGet)
+func runDaemon(ctx context.Context, path string, run func(context.Context, func() error) error) error {
+	err := controlDaemon(ctx, path, http.MethodGet)
 	if err == nil {
 		return errors.New("network is already running")
 	}
@@ -144,7 +147,7 @@ func runDaemon(ctx context.Context, cmd *cli.Command) error {
 			}
 		}
 	}()
-	return runNetwork(ctx, cmd, func() error {
+	return run(ctx, func() error {
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			return err
@@ -189,16 +192,20 @@ func Stop(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	defer unlock()
-	err = controlDaemon(ctx, path, http.MethodPost)
+	return stopDaemon(ctx, cmd.Writer, path, "Network")
+}
+
+func stopDaemon(ctx context.Context, output io.Writer, path, label string) error {
+	err := controlDaemon(ctx, path, http.MethodPost)
 	if errors.Is(err, os.ErrNotExist) {
-		_, err = fmt.Fprintln(cmd.Writer, "Network is already stopped.")
+		_, err = fmt.Fprintf(output, "%s is already stopped.\n", label)
 		return err
 	}
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 			return removeErr
 		}
-		_, err = fmt.Fprintln(cmd.Writer, "Network is already stopped.")
+		_, err = fmt.Fprintf(output, "%s is already stopped.\n", label)
 		return err
 	}
 	if err != nil {
@@ -206,7 +213,7 @@ func Stop(ctx context.Context, cmd *cli.Command) error {
 	}
 	for i := 0; i < 100; i++ {
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			_, err = fmt.Fprintln(cmd.Writer, "Network stopped.")
+			_, err = fmt.Fprintf(output, "%s stopped.\n", label)
 			return err
 		}
 		select {

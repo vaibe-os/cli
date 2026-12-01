@@ -43,10 +43,34 @@ func main() {
 					{Name: "sync", Usage: "Send queued messages and receive relay mail", Flags: networkTLSFlags(
 						&cli.BoolFlag{Name: "watch", Usage: "Keep synchronizing until stopped"}), Action: network.Sync},
 					{Name: "relay", Usage: "Operate a store-and-forward relay", Commands: []*cli.Command{
+						{Name: "init", Usage: "Initialize a coordinator", Flags: []cli.Flag{
+							relayStateFlag(),
+							&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8434", Usage: "Coordinator HTTPS listen address"},
+							&cli.StringFlag{Name: "endpoint", Usage: "Coordinator HTTPS origin reachable by instances"},
+						}, Action: network.RelayInit},
 						{Name: "serve", Usage: "Run an HTTPS relay", Flags: networkTLSFlags(
-							&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8434", Usage: "HTTPS listen address"},
-							&cli.StringFlag{Name: "config", Required: true, Usage: "Relay membership YAML file"},
-							&cli.StringFlag{Name: "state-dir", Required: true, Usage: "Directory for the relay queue"}), Action: network.RelayServe},
+							&cli.StringFlag{Name: "listen", Usage: "Override the coordinator HTTPS listen address"},
+							&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
+							relayStateFlag()), Action: network.RelayServe},
+						{Name: "start", Usage: "Start the coordinator in the background", Flags: networkTLSFlags(
+							&cli.BoolFlag{Name: "foreground", Usage: "Keep the process in the foreground"},
+							&cli.StringFlag{Name: "listen", Usage: "Override the coordinator HTTPS listen address"},
+							&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
+							relayStateFlag()), Action: network.RelayStart},
+						{Name: "stop", Usage: "Stop this directory's managed coordinator", Flags: []cli.Flag{
+							relayStateFlag(),
+						}, Action: network.RelayStop},
+						{Name: "isolation", Usage: "Manage isolated groups of coordinator members", Commands: []*cli.Command{
+							{Name: "create", Usage: "Create an isolation", ArgsUsage: "<name>", Flags: []cli.Flag{relayStateFlag()}, Action: network.RelayIsolationCreate},
+							{Name: "list", Usage: "List isolations and their member counts", Flags: []cli.Flag{relayStateFlag()}, Action: network.RelayIsolationList},
+						}},
+						{Name: "invite", Usage: "Create a one-time invitation to an isolation", ArgsUsage: "<isolation>", Flags: networkTLSFlags(relayStateFlag()), Action: network.RelayInvite},
+						{Name: "join", Usage: "Join a coordinator using an invitation", ArgsUsage: "<invitation>", Flags: networkTLSFlags(), Action: network.RelayJoin},
+						{Name: "route", Usage: "Route an existing trusted peer through the coordinator", ArgsUsage: "<peer-name-or-id>", Flags: []cli.Flag{
+							&cli.BoolFlag{Name: "direct", Usage: "Restore the saved direct route"},
+						}, Action: network.RelayRoute},
+						{Name: "contact", Usage: "Show the public contact link for this instance", Action: network.RelayContact},
+						{Name: "connect", Usage: "Add a trusted contact as a peer on the coordinator", ArgsUsage: "<contact-link>", Action: network.RelayConnect},
 					}},
 				},
 			},
@@ -143,6 +167,10 @@ func networkTLSFlags(extra ...cli.Flag) []cli.Flag {
 
 func pairFlags() []cli.Flag {
 	return networkTLSFlags(&cli.StringFlag{Name: "endpoint", Usage: "HTTPS origin where peers can reach this instance"})
+}
+
+func relayStateFlag() cli.Flag {
+	return &cli.StringFlag{Name: "state-dir", Value: ".vaibe-relay", Usage: "Coordinator state directory"}
 }
 
 func messagePayloadFlags() []cli.Flag {

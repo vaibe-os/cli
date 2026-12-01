@@ -23,13 +23,15 @@ import (
 )
 
 type runtime struct {
-	root     string
-	service  usecase.Service
-	store    *repository.NetworkStore
-	routes   map[string]driver.Destination
-	relay    string
-	listen   string
-	identity driver.Identity
+	root             string
+	service          usecase.Service
+	store            *repository.NetworkStore
+	routes           map[string]driver.Destination
+	relay            string
+	relayID          string
+	relayFingerprint string
+	listen           string
+	identity         driver.Identity
 }
 
 func instanceRoot() (string, error) {
@@ -171,6 +173,10 @@ func openRuntimeAt(root string) (*runtime, error) {
 			return nil, fmt.Errorf("relay_url: %w", err)
 		}
 	}
+	if (config.RelayID != "" || config.RelayFingerprint != "") &&
+		(relay == "" || !driver.ValidID(config.RelayID) || !driver.ValidFingerprint(config.RelayFingerprint)) {
+		return nil, errors.New("relay_id and relay_fingerprint require a configured coordinator")
+	}
 	peers := make(map[string]usecase.PeerKeys)
 	routes := make(map[string]driver.Destination)
 	for id, peer := range config.Peers {
@@ -180,12 +186,12 @@ func openRuntimeAt(root string) (*runtime, error) {
 		if err := driver.ValidateKeys(peer.SigningKey, peer.EncryptionKey); err != nil {
 			return nil, fmt.Errorf("peer %s: %w", id, err)
 		}
-		if peer.Fingerprint != "" && (!driver.ValidFingerprint(peer.Fingerprint) || peer.ViaRelay) {
+		if peer.Fingerprint != "" && !driver.ValidFingerprint(peer.Fingerprint) {
 			return nil, fmt.Errorf("invalid TLS fingerprint for direct peer %s", id)
 		}
 		peers[id] = usecase.PeerKeys{Signing: peer.SigningKey, Encryption: peer.EncryptionKey}
 		switch {
-		case peer.ViaRelay && relay != "" && peer.Endpoint == "":
+		case peer.ViaRelay && relay != "":
 			routes[id] = driver.Destination{ViaRelay: true}
 		case !peer.ViaRelay && peer.Endpoint != "":
 			endpoint, err := driver.Endpoint(peer.Endpoint)
@@ -210,7 +216,8 @@ func openRuntimeAt(root string) (*runtime, error) {
 			return types.Validate(key, payload)
 		},
 	}
-	return &runtime{root: root, service: service, store: store, routes: routes, relay: relay, listen: config.Listen, identity: identity}, nil
+	return &runtime{root: root, service: service, store: store, routes: routes, relay: relay,
+		relayID: config.RelayID, relayFingerprint: config.RelayFingerprint, listen: config.Listen, identity: identity}, nil
 }
 
 func privateDirectory(dir string) error {
@@ -260,8 +267,10 @@ func tlsFiles(cmd *cli.Command) driver.TLSFiles {
 }
 
 func (instance *runtime) tlsConfig(cmd *cli.Command) (*tls.Config, error) {
-	files := tlsFiles(cmd)
-	directory := filepath.Join(instance.root, repository.NetworkDirectory)
+	return loadTLS(filepath.Join(instance.root, repository.NetworkDirectory), instance.service.ID, tlsFiles(cmd))
+}
+
+func loadTLS(directory, id string, files driver.TLSFiles) (*tls.Config, error) {
 	if files.Certificate == "" {
 		files.Certificate = filepath.Join(directory, "tls.crt")
 	}
@@ -275,7 +284,7 @@ func (instance *runtime) tlsConfig(cmd *cli.Command) (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load instance TLS credentials: %w", err)
 	}
-	return config, driver.ValidateIdentity(config, instance.service.ID)
+	return config, driver.ValidateIdentity(config, id)
 }
 
 func (instance *runtime) listenAddress(override string) string {
@@ -301,7 +310,7 @@ func runNetwork(ctx context.Context, cmd *cli.Command, ready func() error) error
 	if err != nil {
 		return err
 	}
-	if instance.relay != "" && instance.listen == "" && cmd.String("listen") == "" {
+	if instance.relay != "" && cmd.String("listen") == "" {
 		direct := false
 		for _, route := range instance.routes {
 			direct = direct || !route.ViaRelay
@@ -393,7 +402,7 @@ func (instance *runtime) sync(ctx context.Context, cmd *cli.Command, config *tls
 			return err
 		}
 		defer active.store.Close()
-		transport := driver.NewTransport(config, active.routes, active.relay)
+		transport := driver.NewRelayTransport(config, active.routes, active.relay, active.relayID, active.relayFingerprint)
 		defer transport.Close()
 		syncErr := active.service.Sync(ctx, transport)
 		rows, err := instance.store.List(ctx, "in")
@@ -437,11 +446,24 @@ func (instance *runtime) sync(ctx context.Context, cmd *cli.Command, config *tls
 
 func RelayServe(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
-		return errors.New("usage: vaibe network relay serve --config <file> --state-dir <dir> [TLS options]")
+		return errors.New("usage: vaibe network relay serve [options]")
 	}
+	return relayServe(ctx, cmd, nil)
+}
+
+func relayServe(ctx context.Context, cmd *cli.Command, ready func() error) error {
 	path, err := filepath.Abs(cmd.String("state-dir"))
 	if err != nil {
 		return err
+	}
+	if cmd.String("config") == "" {
+		return serveManagedRelay(ctx, cmd, path, ready)
+	}
+	if _, err := os.Lstat(filepath.Join(path, "coordinator.json")); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return errors.New("use a separate state directory for a manual CA-based relay")
 	}
 	file, err := os.Open(cmd.String("config"))
 	if err != nil {
@@ -473,6 +495,16 @@ func RelayServe(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	address := cmd.String("listen")
+	if address == "" {
+		address = defaultRelayListen
+	}
+	return runRelay(ctx, cmd.ErrWriter, path, func(store *repository.RelayStore) error {
+		return driver.ServeWithReady(ctx, address, config, driver.RelayHandler(store, relay.Members), ready)
+	})
+}
+
+func runRelay(ctx context.Context, output io.Writer, path string, serve func(*repository.RelayStore) error) error {
 	if err := privateDirectory(path); err != nil {
 		return err
 	}
@@ -496,13 +528,13 @@ func RelayServe(ctx context.Context, cmd *cli.Command) error {
 				return
 			case <-ticker.C:
 				if err := store.Expire(cleanup); err != nil && cleanup.Err() == nil {
-					fmt.Fprintln(cmd.ErrWriter, err)
+					fmt.Fprintln(output, err)
 				}
 			}
 		}
 	}()
 	defer func() { cancel(); <-done }()
-	return driver.Serve(ctx, cmd.String("listen"), config, driver.RelayHandler(store, relay.Members))
+	return serve(store)
 }
 
 func writeJSON(out io.Writer, value any) error {
