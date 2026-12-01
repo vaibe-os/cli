@@ -16,13 +16,12 @@ summary: Team workspace for product development.
 repository: https://github.com/example/team-workspace
 network:
   id: 743d8164-7365-4e51-84e3-6dd017d41c5b
+  listen: 127.0.0.1:8433
   peers:
     55ea30d1-bcc7-4921-b4cc-71245c203990:
       signing_key: REPLACE_WITH_PEER_SIGNING_KEY
       encryption_key: REPLACE_WITH_PEER_AGE_RECIPIENT
       endpoint: https://development.internal:8433
-  package_sources:
-    project-manager: github.com/vaibe-os/pkg-projects-management@main
 ```
 
 Both peers need entries for each other so that replies and confirmations can
@@ -34,17 +33,20 @@ Issue TLS certificates from a CA trusted by the participants. Node
 certificates must have the URI SAN `urn:vaibe:instance:<uuid>` and client
 authentication usage. A direct listener needs server authentication usage and
 a DNS or IP SAN matching its URL too. A relay server certificate only needs
-server authentication usage and the SAN matching its URL. Supply PEM files
+server authentication usage and the SAN matching its URL. For an instance,
+save its certificate, its private key, and the trusted CA certificate as
+`tls.crt`, `tls.key`, and `ca.crt` in `.vaibe/var/network/`. Supply other paths
 via `VAIBE_TLS_CERT`, `VAIBE_TLS_KEY`, and `VAIBE_TLS_CA` or the corresponding
-`--tls-cert`, `--tls-key`, and `--tls-ca` flags. Keep the CA signing key, TLS
-private keys, and `.vaibe/var/network/` outside version control.
+`--tls-cert`, `--tls-key`, and `--tls-ca` flags. A relay uses those flags or
+environment variables. Keep the CA signing key and TLS private keys outside
+version control.
 
 ## Run a topology
 
 | Topology | Configuration |
 | --- | --- |
-| Direct | Configure peer HTTPS origins on both instances. Run `vaibe network serve --listen <lan-ip>:8433` on each receiving host and `vaibe network sync --watch` in each instance. |
-| Star | Run `vaibe network relay serve --listen <lan-ip>:8434 --config relay.yaml --state-dir /var/lib/vaibe-relay` on a separate server. In each instance set `network.relay_url` to the relay's HTTPS origin and set `via_relay: true` in the peer entry in place of `endpoint`. Run `vaibe network sync --watch` in each instance. It uses outbound connections. |
+| Direct | Configure peer HTTPS origins and set `network.listen` on each host. Run `vaibe network start` in each instance for receiving and synchronization. |
+| Star | Run `vaibe network relay serve --listen <lan-ip>:8434 --config relay.yaml --state-dir /var/lib/vaibe-relay` on a separate server. In each instance set `network.relay_url` to the relay's HTTPS origin and set `via_relay: true` in the peer entry in place of `endpoint`. Run `vaibe network start` in each instance. Relay-only instances use outbound connections. |
 | Full mesh | Run the direct setup on each node. Configure both directions for every pair. |
 
 List the relay's allowed members and their Ed25519 public keys in `relay.yaml`.
@@ -55,8 +57,10 @@ members:
   55ea30d1-bcc7-4921-b4cc-71245c203990: REPLACE_WITH_SECOND_SIGNING_KEY
 ```
 
-Run the listeners and watch processes as foreground services under your service
-manager. `vaibe network sync` performs a single pass for manual operation. A
+Run `vaibe network start` as a foreground service and stop it with Ctrl+C.
+`vaibe network serve` runs the direct listener on its own. The listener
+defaults to `127.0.0.1:8433` and `--listen` overrides `network.listen`.
+`vaibe network sync` performs a single pass for manual operation. A
 relay handles at most 1,000 waiting messages per recipient. Envelopes expire
 after seven days by default and are limited to 256 KiB. Track failures through
 sync stderr and message status. Before using a public relay, validate certificate
@@ -81,13 +85,12 @@ after it has admitted the message. An application reply references the original
 message separately. When viewing a pending or rejected message, only metadata
 is available.
 
-Use the `network-inbox-review` skill for messages marked `awaiting-package`. If
-you approve installing the necessary package, run your chosen
-`vaibe package install <source>` and recheck with
+Use the `network-inbox-review` skill for messages marked `awaiting-package`.
+With the user's approval, run `vaibe package install` to restore declared
+dependencies, or `vaibe package install <source>` to add a package from a
+source the user supplies. Recheck with
 `vaibe message decide --sender SENDER_UUID --retry-package MESSAGE_UUID`.
-If you decline, use `--reject-package` to discard the retained envelope and
-send a rejection. `package_sources` supplies local suggestions for the source.
-The message cannot select an installation source.
+Use `--reject-package` if the user declines installation.
 
 The project-manager skills `project-task-propose` and
 `project-task-proposal-review` handle the task offer and the reply. A locally

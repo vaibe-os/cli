@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,11 +23,11 @@ import (
 
 type runtime struct {
 	root    string
-	config  *repository.NetworkConfig
 	service usecase.Service
 	store   *repository.NetworkStore
 	routes  map[string]driver.Destination
 	relay   string
+	listen  string
 }
 
 func instanceRoot() (string, error) {
@@ -186,7 +187,7 @@ func openRuntime() (*runtime, error) {
 			return types.Validate(key, payload)
 		},
 	}
-	return &runtime{root: root, config: config, service: service, store: store, routes: routes, relay: relay}, nil
+	return &runtime{root: root, service: service, store: store, routes: routes, relay: relay, listen: config.Listen}, nil
 }
 
 func privateDirectory(dir string) error {
@@ -235,6 +236,68 @@ func tlsFiles(cmd *cli.Command) driver.TLSFiles {
 	return driver.TLSFiles{Certificate: cmd.String("tls-cert"), Key: cmd.String("tls-key"), CA: cmd.String("tls-ca")}
 }
 
+func (instance *runtime) tlsConfig(cmd *cli.Command) (*tls.Config, error) {
+	files := tlsFiles(cmd)
+	directory := filepath.Join(instance.root, repository.NetworkDirectory)
+	if files.Certificate == "" {
+		files.Certificate = filepath.Join(directory, "tls.crt")
+	}
+	if files.Key == "" {
+		files.Key = filepath.Join(directory, "tls.key")
+	}
+	if files.CA == "" {
+		files.CA = filepath.Join(directory, "ca.crt")
+	}
+	config, err := files.Config()
+	if err != nil {
+		return nil, fmt.Errorf("load instance TLS credentials: %w", err)
+	}
+	return config, driver.ValidateIdentity(config, instance.service.ID)
+}
+
+func (instance *runtime) listenAddress(override string) string {
+	if override != "" {
+		return override
+	}
+	if instance.listen != "" {
+		return instance.listen
+	}
+	return "127.0.0.1:8433"
+}
+
+func Start(ctx context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 0 {
+		return errors.New("usage: vaibe network start [options]")
+	}
+	instance, err := openRuntime()
+	if err != nil {
+		return err
+	}
+	defer instance.store.Close()
+	config, err := instance.tlsConfig(cmd)
+	if err != nil {
+		return err
+	}
+	if instance.relay != "" && instance.listen == "" && cmd.String("listen") == "" {
+		direct := false
+		for _, route := range instance.routes {
+			direct = direct || !route.ViaRelay
+		}
+		if !direct {
+			fmt.Fprintln(cmd.Writer, "Synchronizing through the relay every 5 seconds.")
+			return instance.sync(ctx, cmd, config, true)
+		}
+	}
+	address := instance.listenAddress(cmd.String("listen"))
+	fmt.Fprintf(cmd.Writer, "Receiving direct messages on %s and synchronizing every 5 seconds.\n", address)
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- instance.sync(ctx, cmd, config, true) }()
+	err = driver.Serve(ctx, address, config, driver.DirectHandler(instance.service))
+	cancel()
+	return errors.Join(err, <-done)
+}
+
 func Serve(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe network serve [options]")
@@ -244,14 +307,11 @@ func Serve(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	defer instance.store.Close()
-	config, err := tlsFiles(cmd).Config()
+	config, err := instance.tlsConfig(cmd)
 	if err != nil {
 		return err
 	}
-	if err := driver.ValidateIdentity(config, instance.config.ID); err != nil {
-		return err
-	}
-	return driver.Serve(ctx, cmd.String("listen"), config, driver.DirectHandler(instance.service))
+	return driver.Serve(ctx, instance.listenAddress(cmd.String("listen")), config, driver.DirectHandler(instance.service))
 }
 
 func Sync(ctx context.Context, cmd *cli.Command) error {
@@ -263,13 +323,14 @@ func Sync(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	defer instance.store.Close()
-	config, err := tlsFiles(cmd).Config()
+	config, err := instance.tlsConfig(cmd)
 	if err != nil {
 		return err
 	}
-	if err := driver.ValidateIdentity(config, instance.config.ID); err != nil {
-		return err
-	}
+	return instance.sync(ctx, cmd, config, cmd.Bool("watch"))
+}
+
+func (instance *runtime) sync(ctx context.Context, cmd *cli.Command, config *tls.Config, watch bool) error {
 	transport := driver.NewTransport(config, instance.routes, instance.relay)
 	defer transport.Close()
 	lastWaiting := make(map[entity.MessageRef]bool)
@@ -297,7 +358,7 @@ func Sync(ctx context.Context, cmd *cli.Command) error {
 		lastWaiting = waiting
 		return syncErr
 	}
-	if !cmd.Bool("watch") {
+	if !watch {
 		return sync()
 	}
 	ticker := time.NewTicker(5 * time.Second)

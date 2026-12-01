@@ -29,8 +29,10 @@ func main() {
 				Commands: []*cli.Command{
 					{Name: "init", Usage: "Create a local network identity", Action: network.Init},
 					{Name: "status", Usage: "Show the local public identity", Action: network.Status},
+					{Name: "start", Usage: "Run the receiver and keep synchronizing", Flags: networkTLSFlags(
+						&cli.StringFlag{Name: "listen", Usage: "Override the instance HTTPS listen address"}), Action: network.Start},
 					{Name: "serve", Usage: "Receive direct messages over HTTPS", Flags: networkTLSFlags(
-						&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8433", Usage: "HTTPS listen address"}), Action: network.Serve},
+						&cli.StringFlag{Name: "listen", Usage: "Override the instance HTTPS listen address"}), Action: network.Serve},
 					{Name: "sync", Usage: "Send queued messages and receive relay mail", Flags: networkTLSFlags(
 						&cli.BoolFlag{Name: "watch", Usage: "Keep synchronizing until stopped"}), Action: network.Sync},
 					{Name: "relay", Usage: "Operate a store-and-forward relay", Commands: []*cli.Command{

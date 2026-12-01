@@ -69,20 +69,15 @@ type messageView struct {
 	Recipient string    `json:"recipient"`
 	ExpiresAt time.Time `json:"expires_at"`
 	entity.MessageRecord
-	PackageSource string             `json:"configured_package_source,omitempty"`
-	Payload       json.RawMessage    `json:"payload,omitempty"`
-	ReplyTo       *entity.MessageRef `json:"reply_to,omitempty"`
+	Payload json.RawMessage    `json:"payload,omitempty"`
+	ReplyTo *entity.MessageRef `json:"reply_to,omitempty"`
 }
 
-func (instance *runtime) view(record entity.MessageRecord) messageView {
+func viewMessage(record entity.MessageRecord) messageView {
 	env := record.Envelope
-	entry := messageView{
+	return messageView{
 		ID: env.ID, Sender: env.Sender, Recipient: env.Recipient, ExpiresAt: env.ExpiresAt, MessageRecord: record,
 	}
-	if record.State == entity.AwaitingPackage {
-		entry.PackageSource = instance.config.PackageSources[record.Type.Package]
-	}
-	return entry
 }
 
 func list(ctx context.Context, cmd *cli.Command, direction string) error {
@@ -103,7 +98,7 @@ func list(ctx context.Context, cmd *cli.Command, direction string) error {
 	}
 	result := make([]messageView, 0, len(records))
 	for _, record := range records {
-		result = append(result, instance.view(record))
+		result = append(result, viewMessage(record))
 	}
 	return writeJSON(cmd.Writer, result)
 }
@@ -125,7 +120,7 @@ func Show(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	view := instance.view(record)
+	view := viewMessage(record)
 	if record.State == entity.Delivered || record.State == entity.Processed || record.State == entity.Reviewing {
 		message, err := instance.service.View(record)
 		if err != nil {

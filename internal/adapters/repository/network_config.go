@@ -21,10 +21,10 @@ type NetworkPeer struct {
 }
 
 type NetworkConfig struct {
-	ID             string                 `yaml:"id"`
-	Peers          map[string]NetworkPeer `yaml:"peers"`
-	RelayURL       string                 `yaml:"relay_url"`
-	PackageSources map[string]string      `yaml:"package_sources"`
+	ID       string                 `yaml:"id"`
+	Peers    map[string]NetworkPeer `yaml:"peers"`
+	RelayURL string                 `yaml:"relay_url"`
+	Listen   string                 `yaml:"listen"`
 }
 
 func (Instances) Network(root string) (*NetworkConfig, error) {
