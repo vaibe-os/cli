@@ -1,0 +1,189 @@
+name: Package CLI
+
+on:
+  push:
+    branches:
+      - main
+      - 'dev-v[0-9]+.[0-9]+.[0-9]+'
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.version.outputs.channel }}
+      version: ${{ steps.version.outputs.version }}
+      deb_version: ${{ steps.version.outputs.deb_version }}
+      pkg_version: ${{ steps.version.outputs.pkg_version }}
+    steps:
+      - id: version
+        name: Resolve package versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          semver='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          build="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          short_sha="${GITHUB_SHA:0:12}"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            channel=main
+            version="main+${short_sha}"
+            deb_version="0.0.0~main+$build"
+            pkg_version=0.0.0
+          elif [[ "$GITHUB_REF" =~ ^refs/heads/dev-v($semver)$ ]]; then
+            pkg_version="${BASH_REMATCH[1]}"
+            channel="dev-v$pkg_version"
+            version="v$pkg_version-dev+$short_sha"
+            deb_version="$pkg_version~dev+$build"
+          elif [[ "$GITHUB_REF" =~ ^refs/tags/v($semver)$ ]]; then
+            pkg_version="${BASH_REMATCH[1]}"
+            channel="v$pkg_version"
+            version="$channel"
+            deb_version="$pkg_version"
+          else
+            echo "Unsupported package ref: $GITHUB_REF" >&2
+            exit 1
+          fi
+          {
+            echo "channel=$channel"
+            echo "version=$version"
+            echo "deb_version=$deb_version"
+            echo "pkg_version=$pkg_version"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            os: linux
+            arch: amd64
+            file: vaibe-linux-amd64.deb
+          - runner: macos-15
+            os: darwin
+            arch: arm64
+            file: vaibe-macos-arm64.pkg
+          - runner: windows-2025
+            os: windows
+            arch: amd64
+            file: vaibe-windows-amd64.zip
+    runs-on: ${{ matrix.runner }}
+    env:
+      VAIBE_VERSION: ${{ needs.version.outputs.version }}
+      PACKAGE_FILE: ${{ matrix.file }}
+      CGO_ENABLED: '0'
+      GOOS: ${{ matrix.os }}
+      GOARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build and verify binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build dist
+          binary=build/vaibe
+          if [[ "$GOOS" == windows ]]; then binary+=.exe; fi
+          go build -trimpath -ldflags "-s -w -X main.version=$VAIBE_VERSION" -o "$binary" ./cmd
+          [[ "$("./$binary" --version | tr -d '\r')" == "vaibe version $VAIBE_VERSION" ]]
+
+      - name: Build and verify Debian package
+        if: matrix.os == 'linux'
+        shell: bash
+        env:
+          DEB_VERSION: ${{ needs.version.outputs.deb_version }}
+        run: |
+          set -euo pipefail
+          sh packaging/linux.sh build/vaibe "$DEB_VERSION" "dist/$PACKAGE_FILE"
+          dpkg-deb --extract "dist/$PACKAGE_FILE" build/installed
+          [[ "$(build/installed/usr/bin/vaibe --version)" == "vaibe version $VAIBE_VERSION" ]]
+
+      - name: Build and verify macOS installer
+        if: matrix.os == 'darwin'
+        shell: bash
+        env:
+          PKG_VERSION: ${{ needs.version.outputs.pkg_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/root/usr/local/bin
+          install -m 0755 build/vaibe build/root/usr/local/bin/vaibe
+          pkgbuild --root build/root --ownership recommended --identifier org.vaibe-os.cli \
+            --version "$PKG_VERSION" --install-location / "dist/$PACKAGE_FILE"
+          sudo installer -pkg "dist/$PACKAGE_FILE" -target /
+          [[ "$(/usr/local/bin/vaibe --version)" == "vaibe version $VAIBE_VERSION" ]]
+
+      - name: Build and verify Windows installer
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -LiteralPath build/vaibe.exe, packaging/install.ps1 -DestinationPath "dist/$env:PACKAGE_FILE"
+          Expand-Archive -LiteralPath "dist/$env:PACKAGE_FILE" -DestinationPath build/unpacked
+          ./build/unpacked/install.ps1 -InstallDirectory build/installed -SkipPath
+          $version = & ./build/installed/vaibe.exe --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne "vaibe version $env:VAIBE_VERSION") {
+            throw 'The installed Windows binary returned an unexpected version.'
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/${{ matrix.file }}
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - uses: oras-project/setup-oras@v2
+        with:
+          version: 1.3.0
+      - name: Publish installers to GitHub Packages
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.version.outputs.channel }}
+          VAIBE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/* ]]; then
+            head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+            if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+              echo "The branch has advanced. Skipping publication of this older commit."
+              exit 0
+            fi
+          fi
+
+          sha256sum vaibe-linux-amd64.deb vaibe-macos-arm64.pkg vaibe-windows-amd64.zip > SHA256SUMS
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          oras push "ghcr.io/${GITHUB_REPOSITORY,,}:$CHANNEL" \
+            --artifact-type application/vnd.vaibe.cli.installers.v1 \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --annotation "org.opencontainers.image.version=$VAIBE_VERSION" \
+            vaibe-linux-amd64.deb:application/vnd.debian.binary-package \
+            vaibe-macos-arm64.pkg:application/octet-stream \
+            vaibe-windows-amd64.zip:application/zip \
+            SHA256SUMS:text/plain

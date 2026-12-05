@@ -16,13 +16,16 @@ import (
 	"vaibe-os/cli/internal/app/newinstance"
 )
 
+var version = "devel"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	app := &cli.Command{
-		Name:  "vaibe",
-		Usage: "Command-line interface for vAIbe OS",
+		Name:    "vaibe",
+		Usage:   "Command-line interface for vAIbe OS",
+		Version: version,
 		Commands: []*cli.Command{
 			{
 				Name: "network", Usage: "Connect vAIbe OS instances",

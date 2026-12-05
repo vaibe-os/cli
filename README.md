@@ -1,6 +1,63 @@
 # vaibe
 
-Command-line utility for vAIbe OS. Requires Go 1.27 or later.
+Command-line utility for vAIbe OS.
+
+## Install the CLI
+
+Download the installer bundle from GitHub Packages with
+[ORAS](https://oras.land/docs/installation/). The bundle includes
+`SHA256SUMS`.
+
+| Reference | Contents |
+| --- | --- |
+| `ghcr.io/vaibe-os/cli:main` | Latest development build from `main` |
+| `ghcr.io/vaibe-os/cli:vX.Y.Z` | Release built from the matching Git tag |
+| `ghcr.io/vaibe-os/cli:dev-vX.Y.Z` | Latest build from the matching development branch, if it exists |
+
+Replace `vX.Y.Z` with a published version. Use `main` for testing.
+
+### Linux amd64 (Debian and Ubuntu)
+
+```sh
+oras pull ghcr.io/vaibe-os/cli:vX.Y.Z --output ./vaibe-install
+sudo apt install ./vaibe-install/vaibe-linux-amd64.deb
+vaibe --version
+```
+
+If you switch from a release to `main`, APT may report a downgrade because
+development builds use a lower Debian package version.
+
+### macOS (Apple Silicon)
+
+```sh
+oras pull ghcr.io/vaibe-os/cli:vX.Y.Z --output ./vaibe-install
+sudo installer -pkg ./vaibe-install/vaibe-macos-arm64.pkg -target /
+vaibe --version
+```
+
+The package installs to `/usr/local/bin`. It is unsigned.
+
+### Windows x64
+
+```powershell
+oras pull ghcr.io/vaibe-os/cli:vX.Y.Z --output ./vaibe-install
+Expand-Archive -LiteralPath ./vaibe-install/vaibe-windows-amd64.zip -DestinationPath ./vaibe-install/windows -Force
+& ./vaibe-install/windows/install.ps1
+vaibe --version
+```
+
+The PowerShell installer copies `vaibe.exe` to `%LOCALAPPDATA%\vAIbe OS\bin`
+and adds that directory to your user PATH. It runs without administrator
+privileges. Use `-InstallDirectory` to choose another directory.
+
+Git-backed packages require Git on your PATH. If the GitHub package is
+private, sign in with `oras login ghcr.io` using an account with package read
+access. For anonymous downloads, a package administrator needs to make the
+GitHub package public after its first publication.
+
+## Build from source
+
+Use Go 1.27 or later.
 
 ```sh
 make build
