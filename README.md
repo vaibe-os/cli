@@ -4,53 +4,63 @@ Command-line utility for vAIbe OS.
 
 ## Install the CLI
 
-Download the file for your platform directly from GitHub Releases.
+Choose **Latest stable** for the most recent tagged release. Choose the
+development build for the latest changes from `main`. For browser downloads, see
+[Releases](https://github.com/vaibe-os/cli/releases) or the
+[main build](https://github.com/vaibe-os/cli/releases/tag/cli-main). The stable
+commands become available after the first tagged release.
 
-| Platform | Latest stable release | Latest build from `main` |
-| --- | --- | --- |
-| Debian or Ubuntu amd64 | [Download .deb](https://github.com/vaibe-os/cli/releases/latest/download/vaibe-linux-amd64.deb) | [Download .deb](https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-linux-amd64.deb) |
-| macOS Apple Silicon | [Download .pkg](https://github.com/vaibe-os/cli/releases/latest/download/vaibe-macos-arm64.pkg) | [Download .pkg](https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-macos-arm64.pkg) |
-| Windows x64 | [Download .zip](https://github.com/vaibe-os/cli/releases/latest/download/vaibe-windows-amd64.zip) | [Download .zip](https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-windows-amd64.zip) |
+### Debian or Ubuntu amd64
 
-The stable links become available after the first tagged release. Find specific
-versions, optional `dev-vX.Y.Z` previews, and `SHA256SUMS` under
-[Releases](https://github.com/vaibe-os/cli/releases).
-
-### Linux amd64
-
-From the directory where you downloaded the package:
+**Latest stable**
 
 ```sh
-sudo apt install ./vaibe-linux-amd64.deb
-vaibe --version
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && chmod 755 "$d" && curl -fsSL https://github.com/vaibe-os/cli/releases/latest/download/vaibe-linux-amd64.deb -o "$d/vaibe-linux-amd64.deb" && sudo apt install "$d/vaibe-linux-amd64.deb")
 ```
 
-APT may report a downgrade if you switch from a stable release to a build
-from `main`.
+**Development build from `main`**
+
+```sh
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && chmod 755 "$d" && curl -fsSL https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-linux-amd64.deb -o "$d/vaibe-linux-amd64.deb" && sudo apt install "$d/vaibe-linux-amd64.deb")
+```
+
+APT may report a downgrade if you switch from a stable release to `main`.
 
 ### macOS (Apple Silicon)
 
-From the directory where you downloaded the package:
+**Latest stable**
 
 ```sh
-sudo installer -pkg ./vaibe-macos-arm64.pkg -target /
-vaibe --version
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://github.com/vaibe-os/cli/releases/latest/download/vaibe-macos-arm64.pkg -o "$d/vaibe-macos-arm64.pkg" && sudo installer -pkg "$d/vaibe-macos-arm64.pkg" -target /)
+```
+
+**Development build from `main`**
+
+```sh
+(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-macos-arm64.pkg -o "$d/vaibe-macos-arm64.pkg" && sudo installer -pkg "$d/vaibe-macos-arm64.pkg" -target /)
 ```
 
 The unsigned package installs to `/usr/local/bin`.
 
-### Windows x64
+### Windows x64 (PowerShell)
 
-Extract the ZIP and open PowerShell in the extracted directory:
+**Latest stable**
 
 ```powershell
-.\install.ps1
-vaibe --version
+& { $ErrorActionPreference = 'Stop'; $d = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName; try { Invoke-WebRequest -UseBasicParsing 'https://github.com/vaibe-os/cli/releases/latest/download/vaibe-windows-amd64.zip' -OutFile "$d\vaibe.zip"; Expand-Archive "$d\vaibe.zip" -DestinationPath $d; powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$d\install.ps1"; if ($LASTEXITCODE -ne 0) { throw 'vaibe installation failed.' } } finally { Remove-Item -LiteralPath $d -Recurse -Force } }
 ```
 
-The installer copies `vaibe.exe` to `%LOCALAPPDATA%\vAIbe OS\bin` and adds
-that directory to your user PATH. It runs without administrator privileges.
-You can also run the extracted `vaibe.exe` directly.
+**Development build from `main`**
+
+```powershell
+& { $ErrorActionPreference = 'Stop'; $d = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName; try { Invoke-WebRequest -UseBasicParsing 'https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-windows-amd64.zip' -OutFile "$d\vaibe.zip"; Expand-Archive "$d\vaibe.zip" -DestinationPath $d; powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$d\install.ps1"; if ($LASTEXITCODE -ne 0) { throw 'vaibe installation failed.' } } finally { Remove-Item -LiteralPath $d -Recurse -Force } }
+```
+
+The installer adds `%LOCALAPPDATA%\vAIbe OS\bin` to your user PATH. The
+execution-policy setting applies only to the installer process. Open a new
+terminal after installation.
+
+Run `vaibe --version` to check the installed version.
 
 Git-backed packages require Git on your PATH. The same installers are
 available as OCI artifacts in GitHub Packages for automation, under
@@ -62,15 +72,14 @@ Use Go 1.27 or later.
 
 ```sh
 make build
-./bin/vaibe --help
 make test
 ```
 
 ## Create an instance
 
 ```sh
-./bin/vaibe instance new my-instance
-./bin/vaibe instance new --name "My Workspace" --core ../core my-workspace
+vaibe instance new my-instance
+vaibe instance new --name "My Workspace" --core ../core my-workspace
 ```
 
 Run `instance new` with a folder that does not exist yet. The instance name defaults to the
