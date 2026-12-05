@@ -8,6 +8,8 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 
 install -D -m 0755 "$binary" "$root/usr/bin/vaibe"
+license=$(dirname "$0")/../LICENSE
+install -D -m 0644 "$license" "$root/usr/share/doc/vaibe/copyright"
 mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: vaibe

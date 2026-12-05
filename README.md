@@ -7,8 +7,7 @@ Command-line utility for vAIbe OS.
 Choose **Latest stable** for the most recent tagged release. Choose the
 development build for the latest changes from `main`. For browser downloads, see
 [Releases](https://github.com/vaibe-os/cli/releases) or the
-[main build](https://github.com/vaibe-os/cli/releases/tag/cli-main). The stable
-commands become available after the first tagged release.
+[main build](https://github.com/vaibe-os/cli/releases/tag/cli-main).
 
 ### Debian or Ubuntu amd64
 
@@ -264,3 +263,8 @@ Conditions apply to rules, skills and their Markdown assets, agents, and
 commands. The generator strips the directive comments from rendered content.
 Markdown links from skills to canonical rule entry files are rewritten to
 relative links to the rule rendered for that harness.
+
+## Project information
+
+See the [changelog](CHANGELOG.md), [contribution guide](CONTRIBUTING.md), and
+[MIT license](LICENSE).
