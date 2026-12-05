@@ -1,9 +1,43 @@
 [CmdletBinding()]
-param([switch] $Main)
+param([ValidateNotNullOrEmpty()][string] $Revision)
 
 $ErrorActionPreference = 'Stop'
-$channel = if ($Main) { 'download/cli-main' } else { 'latest/download' }
-$url = "https://github.com/vaibe-os/cli/releases/$channel"
+$repository = 'vaibe-os/cli'
+
+function Get-BranchSha([string] $Branch) {
+    $headers = @{ 'Cache-Control' = 'no-cache' }
+    $ref = Invoke-RestMethod -UseBasicParsing -Headers $headers "https://api.github.com/repos/$repository/git/ref/heads/$Branch"
+    if ($ref.object.sha -notmatch '^[a-f0-9]{40}$') {
+        throw "Could not resolve branch $Branch."
+    }
+    $ref.object.sha
+}
+
+if (-not $Revision) {
+    $url = "https://github.com/$repository/releases/latest/download"
+}
+elseif ($Revision -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+    $url = "https://github.com/$repository/releases/download/$Revision"
+}
+else {
+    if ($Revision -cmatch '^downloads/|(^|/)\.{1,2}(/|$)|^/|/$|//') {
+        throw "Invalid branch name: $Revision"
+    }
+    $branch = ($Revision.Split('/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    $source = Get-BranchSha $branch
+    try {
+        $snapshot = Get-BranchSha "downloads/$branch"
+    }
+    catch {
+        throw "No installer has been published for branch $Revision yet. Check GitHub Actions."
+    }
+    $url = "https://raw.githubusercontent.com/$repository/$snapshot"
+    $published = (Invoke-WebRequest -UseBasicParsing "$url/SOURCE_REVISION").Content.Trim()
+    if ($published -ne $source) {
+        throw "No installer is available for the current commit of $Revision ($source). Check GitHub Actions."
+    }
+}
+
 $asset = 'vaibe-windows-amd64.zip'
 $directory = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))).FullName
 try {

@@ -12,8 +12,11 @@ Supports Debian or Ubuntu amd64 and macOS Apple Silicon.
 # Latest stable release
 curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash
 
-# Latest development build from main
-curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash -s -- --main
+# Install a specific release
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash -s -- --revision v0.9.0
+
+# Install the current build of a branch
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash -s -- --revision main
 ```
 
 ### Windows x64
@@ -24,8 +27,11 @@ Run in PowerShell.
 # Latest stable release
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1)))
 
-# Latest development build from main
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1))) -Main
+# Install a specific release
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1))) -Revision v0.9.0
+
+# Install the current build of a branch
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1))) -Revision main
 ```
 
 Open a new terminal on Windows after installing. Run `vaibe --version` to
@@ -33,8 +39,9 @@ check the installed version.
 
 ### Manual downloads
 
-Download an installer from the [latest stable release](https://github.com/vaibe-os/cli/releases/latest)
-or the [main build](https://github.com/vaibe-os/cli/releases/tag/cli-main).
+Download stable installers from [GitHub Releases](https://github.com/vaibe-os/cli/releases).
+Branch installers are available after CI publishes the current commit.
+The installer reports when the selected branch has a newer commit awaiting a build.
 Git-backed packages require Git on your PATH. GitHub Packages also hosts the
 installers for automation under `ghcr.io/vaibe-os/cli`.
 

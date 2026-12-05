@@ -2,9 +2,8 @@ name: Package CLI
 
 on:
   push:
-    branches:
-      - main
-      - 'dev-v[0-9]+.[0-9]+.[0-9]+'
+    branches-ignore:
+      - 'downloads/**'
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
@@ -47,6 +46,11 @@ jobs:
             channel="v$pkg_version"
             version="$channel"
             deb_version="$pkg_version"
+          elif [[ "$GITHUB_REF" == refs/heads/* ]]; then
+            channel=
+            version="branch+${short_sha}"
+            deb_version="0.0.0~branch+$build"
+            pkg_version=0.0.0
           else
             echo "Unsupported package ref: $GITHUB_REF" >&2
             exit 1
@@ -152,6 +156,7 @@ jobs:
 
   publish:
     needs: [version, build]
+    if: needs.version.outputs.channel != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -194,8 +199,9 @@ jobs:
             vaibe-windows-amd64.zip:application/zip \
             SHA256SUMS:text/plain
 
-  publish-downloads:
+  publish-release:
     needs: [version, build]
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -214,53 +220,75 @@ jobs:
           VAIBE_VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          flags=()
           release_tag="$CHANNEL"
           notes="Installers for vaibe $VAIBE_VERSION. Built from $GITHUB_SHA."
-          if [[ "$GITHUB_REF" == refs/heads/* ]]; then
-            head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-            if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
-              echo "The branch has advanced. Skipping publication of this older commit."
-              exit 0
-            fi
-            release_tag="cli-$CHANNEL"
-            flags=(--prerelease --latest=false --target "$GITHUB_SHA")
-          else
-            flags=(--verify-tag)
-          fi
 
           installers=(vaibe-linux-amd64.deb vaibe-macos-arm64.pkg vaibe-windows-amd64.zip)
           sha256sum "${installers[@]}" > SHA256SUMS
           assets=("${installers[@]}" SHA256SUMS)
           if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            if [[ "$GITHUB_REF" == refs/heads/* ]]; then
-              gh release upload "$release_tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-              gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$release_tag" \
-                -f sha="$GITHUB_SHA" >/dev/null
-              gh release edit "$release_tag" --notes "$notes" --repo "$GITHUB_REPOSITORY"
+            # Keep an already published installer for this version on reruns.
+            existing=$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            if grep -Fxq SHA256SUMS <<< "$existing"; then
+              for file in "${installers[@]}"; do
+                if ! grep -Fxq "$file" <<< "$existing"; then
+                  echo "Release $release_tag has checksums but is missing $file." >&2
+                  exit 1
+                fi
+              done
             else
-              # Keep an already published installer for this version on reruns.
-              existing=$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-              if grep -Fxq SHA256SUMS <<< "$existing"; then
-                for file in "${installers[@]}"; do
-                  if ! grep -Fxq "$file" <<< "$existing"; then
-                    echo "Release $release_tag has checksums but is missing $file." >&2
-                    exit 1
-                  fi
-                done
-              else
-                for file in "${installers[@]}"; do
-                  if grep -Fxq "$file" <<< "$existing"; then
-                    gh release download "$release_tag" --pattern "$file" --clobber --repo "$GITHUB_REPOSITORY"
-                  else
-                    gh release upload "$release_tag" "$file" --repo "$GITHUB_REPOSITORY"
-                  fi
-                done
-                sha256sum "${installers[@]}" > SHA256SUMS
-                gh release upload "$release_tag" SHA256SUMS --repo "$GITHUB_REPOSITORY"
-              fi
+              for file in "${installers[@]}"; do
+                if grep -Fxq "$file" <<< "$existing"; then
+                  gh release download "$release_tag" --pattern "$file" --clobber --repo "$GITHUB_REPOSITORY"
+                else
+                  gh release upload "$release_tag" "$file" --repo "$GITHUB_REPOSITORY"
+                fi
+              done
+              sha256sum "${installers[@]}" > SHA256SUMS
+              gh release upload "$release_tag" SHA256SUMS --repo "$GITHUB_REPOSITORY"
             fi
           else
-            gh release create "$release_tag" "${assets[@]}" "${flags[@]}" \
+            gh release create "$release_tag" "${assets[@]}" --verify-tag \
               --title "vaibe $CHANNEL" --notes "$notes" --repo "$GITHUB_REPOSITORY"
           fi
+
+  publish-branch:
+    needs: build
+    if: startsWith(github.ref, 'refs/heads/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Publish installers for this branch revision
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          destination="refs/heads/downloads/$GITHUB_REF_NAME"
+          refs=$(git ls-remote "$remote" "$GITHUB_REF" "$destination")
+          head_sha=$(awk -v ref="$GITHUB_REF" '$2 == ref { print $1 }' <<< "$refs")
+          if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+            echo "The branch has advanced. Skipping publication of this older commit."
+            exit 0
+          fi
+          previous=$(awk -v ref="$destination" '$2 == ref { print $1 }' <<< "$refs")
+
+          installers=(vaibe-linux-amd64.deb vaibe-macos-arm64.pkg vaibe-windows-amd64.zip)
+          sha256sum "${installers[@]}" > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_REVISION
+
+          # Each download branch holds one generated snapshot.
+          gh auth setup-git --hostname "${GITHUB_SERVER_URL#https://}"
+          git init --quiet .
+          git add -- "${installers[@]}" SHA256SUMS SOURCE_REVISION
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet -m "Installers for $GITHUB_REF_NAME at $GITHUB_SHA"
+          git push --force-with-lease="$destination:$previous" "$remote" "HEAD:$destination"
