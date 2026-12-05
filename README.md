@@ -47,6 +47,21 @@ make build
 make test
 ```
 
+## Use the terminal interface
+
+```sh
+vaibe tui
+```
+
+Run it from the instance or directory you want to work in. Use the arrow keys
+to choose a command and **Enter** to continue. For example, choose **instance**
+then **new**, enter the folder, and select **Run**. Command names, flags, and help
+come from the CLI.
+
+Use **Esc** to go back and **Ctrl+C** to cancel a running command. For
+`message send` or `message decide`, setting `--file` to `-` opens a JSON editor.
+Press **Ctrl+D** to finish editing and return to the parameters.
+
 ## Create an instance
 
 ```sh

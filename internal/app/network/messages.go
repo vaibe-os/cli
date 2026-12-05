@@ -326,7 +326,10 @@ func readMessage(cmd *cli.Command) (entity.Message, error) {
 	if filename == "" || message.Package == "" || message.Name == "" || message.Version < 1 {
 		return message, errors.New("set --package, --type, --file and an optional positive --version")
 	}
-	var input io.Reader = os.Stdin
+	input := cmd.Reader
+	if input == nil {
+		input = os.Stdin
+	}
 	if filename != "-" {
 		file, err := os.Open(filename)
 		if err != nil {

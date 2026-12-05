@@ -14,6 +14,7 @@ import (
 	"vaibe-os/cli/internal/app/instanceguards"
 	"vaibe-os/cli/internal/app/network"
 	"vaibe-os/cli/internal/app/newinstance"
+	"vaibe-os/cli/internal/app/tui"
 )
 
 var version = "devel"
@@ -22,6 +23,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := newApp(true).Run(ctx, os.Args); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func newApp(interactive bool) *cli.Command {
 	app := &cli.Command{
 		Name:    "vaibe",
 		Usage:   "Command-line interface for vAIbe OS",
@@ -188,10 +196,15 @@ func main() {
 		},
 	}
 
-	if err := app.Run(ctx, os.Args); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	if interactive {
+		app.Commands = append(app.Commands, &cli.Command{
+			Name: "tui", Usage: "Run vaibe in an interactive terminal",
+			Action: func(ctx context.Context, cmd *cli.Command) error {
+				return tui.Main(ctx, cmd, func() *cli.Command { return newApp(false) })
+			},
+		})
 	}
+	return app
 }
 
 func networkTLSFlags(extra ...cli.Flag) []cli.Flag {
