@@ -4,66 +4,39 @@ Command-line utility for vAIbe OS.
 
 ## Install the CLI
 
-Choose **Latest stable** for the most recent tagged release. Choose the
-development build for the latest changes from `main`. For browser downloads, see
-[Releases](https://github.com/vaibe-os/cli/releases) or the
-[main build](https://github.com/vaibe-os/cli/releases/tag/cli-main).
+### Linux and macOS
 
-### Debian or Ubuntu amd64
-
-**Latest stable**
+Supports Debian or Ubuntu amd64 and macOS Apple Silicon.
 
 ```sh
-(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && chmod 755 "$d" && curl -fsSL https://github.com/vaibe-os/cli/releases/latest/download/vaibe-linux-amd64.deb -o "$d/vaibe-linux-amd64.deb" && sudo apt install "$d/vaibe-linux-amd64.deb")
+# Latest stable release
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash
+
+# Latest development build from main
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash -s -- --main
 ```
 
-**Development build from `main`**
+### Windows x64
 
-```sh
-(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && chmod 755 "$d" && curl -fsSL https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-linux-amd64.deb -o "$d/vaibe-linux-amd64.deb" && sudo apt install "$d/vaibe-linux-amd64.deb")
-```
-
-APT may report a downgrade if you switch from a stable release to `main`.
-
-### macOS (Apple Silicon)
-
-**Latest stable**
-
-```sh
-(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://github.com/vaibe-os/cli/releases/latest/download/vaibe-macos-arm64.pkg -o "$d/vaibe-macos-arm64.pkg" && sudo installer -pkg "$d/vaibe-macos-arm64.pkg" -target /)
-```
-
-**Development build from `main`**
-
-```sh
-(d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && curl -fsSL https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-macos-arm64.pkg -o "$d/vaibe-macos-arm64.pkg" && sudo installer -pkg "$d/vaibe-macos-arm64.pkg" -target /)
-```
-
-The unsigned package installs to `/usr/local/bin`.
-
-### Windows x64 (PowerShell)
-
-**Latest stable**
+Run in PowerShell.
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $d = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName; try { Invoke-WebRequest -UseBasicParsing 'https://github.com/vaibe-os/cli/releases/latest/download/vaibe-windows-amd64.zip' -OutFile "$d\vaibe.zip"; Expand-Archive "$d\vaibe.zip" -DestinationPath $d; powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$d\install.ps1"; if ($LASTEXITCODE -ne 0) { throw 'vaibe installation failed.' } } finally { Remove-Item -LiteralPath $d -Recurse -Force } }
+# Latest stable release
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1)))
+
+# Latest development build from main
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1))) -Main
 ```
 
-**Development build from `main`**
+Open a new terminal on Windows after installing. Run `vaibe --version` to
+check the installed version.
 
-```powershell
-& { $ErrorActionPreference = 'Stop'; $d = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName; try { Invoke-WebRequest -UseBasicParsing 'https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-windows-amd64.zip' -OutFile "$d\vaibe.zip"; Expand-Archive "$d\vaibe.zip" -DestinationPath $d; powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$d\install.ps1"; if ($LASTEXITCODE -ne 0) { throw 'vaibe installation failed.' } } finally { Remove-Item -LiteralPath $d -Recurse -Force } }
-```
+### Manual downloads
 
-The installer adds `%LOCALAPPDATA%\vAIbe OS\bin` to your user PATH. The
-execution-policy setting applies only to the installer process. Open a new
-terminal after installation.
-
-Run `vaibe --version` to check the installed version.
-
-Git-backed packages require Git on your PATH. The same installers are
-available as OCI artifacts in GitHub Packages for automation, under
-`ghcr.io/vaibe-os/cli:main`, `:vX.Y.Z`, and `:dev-vX.Y.Z`.
+Download an installer from the [latest stable release](https://github.com/vaibe-os/cli/releases/latest)
+or the [main build](https://github.com/vaibe-os/cli/releases/tag/cli-main).
+Git-backed packages require Git on your PATH. GitHub Packages also hosts the
+installers for automation under `ghcr.io/vaibe-os/cli`.
 
 ## Build from source
 
