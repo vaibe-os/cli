@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 
@@ -24,6 +25,25 @@ type Packages struct {
 		Install(ctx context.Context, source entity.PackageSource, destination string) error
 		TracksBranch(ctx context.Context, source entity.PackageSource) (bool, error)
 	}
+}
+
+// InstalledPackageNames lists locally installed dependencies, including when others are missing.
+func InstalledPackageNames(root string) ([]string, error) {
+	workspace, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer workspace.Close()
+	roots, err := activePackageRoots(workspace.FS(), root)
+	var missing *missingPackageError
+	if err != nil && !errors.As(err, &missing) {
+		return nil, err
+	}
+	names := make([]string, 0, len(roots))
+	for _, root := range roots {
+		names = append(names, path.Base(root))
+	}
+	return names, nil
 }
 
 func (packages Packages) Ensure(ctx context.Context, root string, source entity.PackageSource, legacyCore bool, active map[string]bool, replacing string, save func() error) error {

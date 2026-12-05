@@ -15,7 +15,6 @@ import (
 	"vaibe-os/cli/internal/usecase/harness"
 	"vaibe-os/cli/internal/usecase/instance"
 	install "vaibe-os/cli/internal/usecase/packageinstall"
-	"vaibe-os/cli/internal/usecase/packagesource"
 )
 
 func Main(ctx context.Context, cmd *cli.Command) error {
@@ -39,7 +38,7 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 	return instance.Create(ctx, instances, installer, cmd.Args().First(), cmd.String("name"), cmd.String("core"),
 		func(ctx context.Context, start, root string) error {
 			for _, source := range packages {
-				err := install.InstallAt(ctx, instances, repository.Packages{Installer: installer}, root, start, packagesource.ResolveOfficialPackage(source))
+				err := install.InstallAt(ctx, instances, repository.Packages{Installer: installer}, root, start, source)
 				if err != nil {
 					return err
 				}

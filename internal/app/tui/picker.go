@@ -19,7 +19,6 @@ import (
 	"vaibe-os/cli/internal/app/network"
 	"vaibe-os/cli/internal/entity"
 	"vaibe-os/cli/internal/usecase/harness"
-	"vaibe-os/cli/internal/usecase/packagesource"
 )
 
 type pickerKind uint8
@@ -62,12 +61,6 @@ func (k pickerKind) customInput() bool { return k == packageSources || k == payl
 
 func (m *model) lookupOptions(ctx context.Context, kind pickerKind, params map[string]string) ([]option, error) {
 	switch kind {
-	case packageSources:
-		var result []option
-		for _, pkg := range packagesource.OfficialPackages() {
-			result = append(result, option{text: pkg.Name})
-		}
-		return result, nil
 	case guardFormats:
 		return namedOptions("text", "json"), nil
 	case messageVisibility:
@@ -96,6 +89,9 @@ func (m *model) lookupOptions(ctx context.Context, kind pickerKind, params map[s
 		return nil, err
 	}
 	switch kind {
+	case packageSources:
+		names, err := addablePackageNames(root)
+		return namedOptions(names...), err
 	case availableHarnesses, configuredHarnesses:
 		configured, err := repo.Harnesses(root)
 		if err != nil {

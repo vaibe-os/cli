@@ -28,7 +28,7 @@ func setupMenu(advanced *command, directory, relayOverride string) *command {
 		return taskGroup("Manage this relay", "", relayStatusMenu(dir), relayInvitationsMenu(dir), relayOfficesMenu(dir), &browser)
 	case advanced.child("instance") != nil:
 		root, _ := (repository.Instances{}).Find(directory)
-		return taskGroup("Configure this instance", "", networkMenu(root), harnessMenu(root), packagesMenu(), &browser)
+		return taskGroup("Configure this instance", "", networkMenu(root), harnessMenu(root), packagesMenu(root), &browser)
 	default:
 		return taskGroup("Set up vAIbe-OS", "", instanceSetup(directory), relaySetup(repository.ResolveRelayDirectory(directory, relayOverride)))
 	}
@@ -137,19 +137,41 @@ func harnessChange(name string, remove bool) *command {
 	return form
 }
 
-func packagesMenu() *command {
-	var entries []*command
-	for _, name := range packageNames() {
-		entries = append(entries, taskAction(name, "Official package", packageStep(name)))
+func addablePackageNames(root string) ([]string, error) {
+	installed, err := repository.InstalledPackageNames(root)
+	if err != nil {
+		return nil, err
 	}
-	entries = append(entries, taskForm("Enter a package source", "Use a Git URL or local path", []field{{
+	return slices.DeleteFunc(packageNames(), func(name string) bool { return slices.Contains(installed, name) }), nil
+}
+
+func packagesMenu(root string) *command {
+	custom := taskForm("Enter a package source", "Use a Git URL or local path", []field{{
 		label: "Package source", usage: "Enter a Git URL or directory. Append @revision for a tag or branch.", required: true,
 	}}, func(m *model) tea.Cmd {
 		return m.startTask("Add a package", packageStep(strings.TrimSpace(m.values[0].text)))
-	}))
-	return taskGroup("Packages", "Add packages or refresh installed dependencies",
-		taskGroup("Add a package", "Choose from the catalog or enter a source", entries...),
-		taskAction("Update installed packages", "Refresh branch revisions and install missing dependencies", packageStep("")))
+	})
+	add := dynamicGroup("Add a package", "Choose from the catalog or enter a source", func(context.Context) (taskMenuContent, error) {
+		names, err := addablePackageNames(root)
+		var content taskMenuContent
+		for _, name := range names {
+			content.entries = append(content.entries, taskAction(name, "Official package", packageStep(name)))
+		}
+		if err == nil && len(names) == 0 {
+			content.notes = []string{"All official packages are installed."}
+		}
+		content.entries = append(content.entries, custom)
+		return content, err
+	})
+	installed := dynamicGroup("Installed packages", "View packages available in this instance", func(context.Context) (taskMenuContent, error) {
+		names, err := repository.InstalledPackageNames(root)
+		if err == nil && len(names) == 0 {
+			names = []string{"No packages installed."}
+		}
+		return taskMenuContent{notes: names}, err
+	})
+	return taskGroup("Packages", "Add packages or refresh installed dependencies", add,
+		taskAction("Update installed packages", "Refresh branch revisions and install missing dependencies", packageStep("")), installed)
 }
 
 func packageStep(source string) taskStep {

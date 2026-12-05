@@ -1,5 +1,7 @@
 package packagesource
 
+import "strings"
+
 type OfficialPackage struct {
 	Name       string
 	Repository string
@@ -10,9 +12,14 @@ func OfficialPackages() []OfficialPackage {
 }
 
 func ResolveOfficialPackage(source string) string {
+	name, revision, hasRevision := strings.Cut(source, "@")
 	for _, pkg := range OfficialPackages() {
-		if source == pkg.Name || source == pkg.Repository {
-			return "github.com/vaibe-os/" + pkg.Repository
+		if name == pkg.Name || name == pkg.Repository {
+			resolved := "github.com/vaibe-os/" + pkg.Repository
+			if hasRevision {
+				resolved += "@" + revision
+			}
+			return resolved
 		}
 	}
 	return source

@@ -65,6 +65,8 @@ The instance wizard lets you choose harnesses and packages during setup.
 In an instance, choose **Network**, **Harnesses**, or **Packages**. Connect
 instances with an invitation link, manage the AI tools used by the workspace,
 or install packages from the catalog, a Git URL, or a local directory.
+Choose **Installed packages** under **Packages** to see what is available in
+the current instance.
 
 In a relay directory, choose **Relay status**, **Invitations**, or **Offices**.
 Use `vaibe tui --state-dir <dir>` for a relay with a custom state directory.
@@ -109,6 +111,7 @@ Run these commands inside an instance:
 
 ```sh
 vaibe package install
+vaibe package install project-manager
 vaibe package install ../shared-skills
 vaibe package install https://github.com/example/shared-skills.git@v1.0.0
 ```

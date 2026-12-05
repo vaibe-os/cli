@@ -62,7 +62,7 @@ func InstallAt(ctx context.Context, repository Repository, cache Cache, root, st
 		return nil
 	}
 
-	source, err := packagesource.Parse(dependency, start, root)
+	source, err := packagesource.Parse(packagesource.ResolveOfficialPackage(dependency), start, root)
 	if err != nil {
 		return err
 	}

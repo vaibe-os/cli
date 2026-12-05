@@ -119,6 +119,58 @@ func TestWizardRetriesOnlyFailedGeneration(t *testing.T) {
 	}
 }
 
+func TestPackageMenusUseCurrentInstalledDependencies(t *testing.T) {
+	dir := t.TempDir()
+	const core = "github.com/vaibe-os/core@main"
+	const projectManager = "github.com/vaibe-os/pkg-projects-management@v1.0.0"
+	files := map[string]string{
+		"vaibe.yaml": "schema: {kind: Instance, version: 1.0}\nname: Example\ndependencies:\n  - " +
+			core + "\n  - " + projectManager + "\n",
+		".vaibe/packages/core/.vaibe-package-source":  core,
+		".vaibe/packages/stale/.vaibe-package-source": "github.com/example/stale@v1.0.0",
+	}
+	for path, content := range files {
+		filename := filepath.Join(dir, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filename, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	menu := packagesMenu(dir)
+	add := menu.child("Add a package").load
+	installed := menu.child("Installed packages").load
+	check := func(wantAdd, wantInstalled []string) {
+		t.Helper()
+		addMenu, err := add(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var added []string
+		for _, item := range addMenu.entries {
+			added = append(added, item.name)
+		}
+		if !slices.Equal(added, wantAdd) {
+			t.Fatalf("Add a package = %v; want %v", added, wantAdd)
+		}
+		installedMenu, err := installed(t.Context())
+		if err != nil || !slices.Equal(installedMenu.notes, wantInstalled) {
+			t.Fatalf("Installed packages = %v, %v; want %v", installedMenu.notes, err, wantInstalled)
+		}
+	}
+	check([]string{"project-manager", "Enter a package source"}, []string{"core"})
+
+	projectDir := filepath.Join(dir, ".vaibe", "packages", "project-manager")
+	if err := os.Mkdir(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, ".vaibe-package-source"), []byte(projectManager), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"Enter a package source"}, []string{"core", "project-manager"})
+}
+
 func finishWizardCommand(m *model, cmd tea.Cmd) tea.Cmd {
 	batch := cmd().(tea.BatchMsg)
 	_, next := m.Update(batch[0]())
