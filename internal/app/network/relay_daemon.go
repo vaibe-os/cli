@@ -9,6 +9,8 @@ import (
 	"syscall"
 
 	"github.com/urfave/cli/v3"
+
+	"vaibe-os/cli/internal/adapters/repository"
 )
 
 func RelayStart(ctx context.Context, cmd *cli.Command) error {
@@ -65,15 +67,18 @@ func RelayStop(ctx context.Context, cmd *cli.Command) error {
 }
 
 func relayDirectory(cmd *cli.Command) (string, error) {
-	dir := cmd.String("state-dir")
-	if !cmd.IsSet("state-dir") {
-		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-			if info, err := os.Stat(".vaibe-relay"); err == nil && info.IsDir() {
-				dir = ".vaibe-relay"
-			}
+	start, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	var override string
+	if cmd.IsSet("state-dir") {
+		override = cmd.String("state-dir")
+		if override == "" {
+			return "", errors.New("--state-dir must not be empty")
 		}
 	}
-	return filepath.Abs(dir)
+	return repository.ResolveRelayDirectory(start, override), nil
 }
 
 func RelayStatus(ctx context.Context, cmd *cli.Command) error {

@@ -53,12 +53,16 @@ make test
 vaibe tui
 ```
 
-Run it from the instance or directory you want to work in. Use the arrow keys
-to choose a command and **Enter** to continue. For example, choose **instance**
-then **new**, enter the folder, and select **Run**. Command names, flags, and help
-come from the CLI.
+In an instance, the menu shows instance commands. In a relay directory, it
+shows relay commands. In other directories, choose **instance new** or
+**relay init** to open the corresponding wizard. Use
+`vaibe tui --state-dir <dir>` for a relay that uses a custom state directory.
 
-Use **Esc** to go back and **Ctrl+C** to cancel a running command. For
+Use the arrow keys to choose a command and **Enter** to continue. The instance
+wizard lets you choose harnesses and packages before running `instance new`.
+Use **Esc** to go back and **Ctrl+C** to cancel a running command. Press **q**
+or **й** outside text fields to quit. Terminals that report physical keys
+also support the same key in other layouts. For
 `message send` or `message decide`, setting `--file` to `-` opens a JSON editor.
 Press **Ctrl+D** to finish editing and return to the parameters.
 
@@ -66,16 +70,23 @@ Press **Ctrl+D** to finish editing and return to the parameters.
 
 ```sh
 vaibe instance new my-instance
+vaibe instance new --harness cursor --harness codex --package project-manager my-workspace
 vaibe instance new --name "My Workspace" --core ../core my-workspace
 ```
 
 Run `instance new` with a folder that does not exist yet. The instance name defaults to the
 folder name. The default core dependency is
-`github.com/vaibe-os/core@1.0.0`. Git sources require Git on your PATH. Append
+`github.com/vaibe-os/core@main`. Git sources require Git on your PATH. Append
 `@<tag-or-branch>` to select a revision, or omit it to use the repository's default
 branch. Local directories without a revision are copied from disk. Relative
 local paths are entered from the current directory and saved relative to the
 instance directory.
+
+Repeat `--harness` and `--package` to select several harnesses or packages.
+`project-manager` installs the official project management package from
+`vaibe-os/pkg-projects-management`. The package flag also accepts local or
+Git sources. Enabled harnesses are generated after the selected packages
+are installed.
 
 The instance manifest is saved as `vaibe.yaml`. Put instance-specific skills,
 rules, agents, MCPs, and commands in `.vaibe/instance/`. The core package is

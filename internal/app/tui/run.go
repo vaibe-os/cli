@@ -13,8 +13,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 	"github.com/urfave/cli/v3"
-
-	"vaibe-os/cli/internal/adapters/repository"
 )
 
 func Main(ctx context.Context, cmd *cli.Command, newCLI func() *cli.Command) error {
@@ -30,20 +28,25 @@ func Main(ctx context.Context, cmd *cli.Command, newCLI func() *cli.Command) err
 	if err != nil {
 		return err
 	}
-	tree, err := catalog(newCLI(), nil)
+	load := func(relayOverride string) (*command, string, error) {
+		tree, err := catalog(newCLI(), nil)
+		if err != nil {
+			return nil, "", err
+		}
+		menu, title := workspaceMenu(tree, directory, relayOverride)
+		return menu, clean(title), nil
+	}
+	relayOverride := cmd.String("state-dir")
+	if cmd.IsSet("state-dir") && relayOverride == "" {
+		return errors.New("--state-dir must not be empty")
+	}
+	tree, title, err := load(relayOverride)
 	if err != nil {
 		return err
 	}
-	title := directory
-	repo := repository.Instances{}
-	if root, err := repo.Find(directory); err == nil {
-		if _, err := repo.Dependencies(root); err == nil {
-			if name, _, err := repo.NetworkProfile(root); err == nil && name != "" {
-				title = name
-			}
-		}
-	}
-	worker := newModel(ctx, tree, clean(title), newCLI)
+	worker := newModel(ctx, tree, title, newCLI)
+	worker.reload = load
+	worker.relayOverride = relayOverride
 	program := tea.NewProgram(worker, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output))
 	_, err = program.Run()
 	worker.stopAndWait()

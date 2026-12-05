@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,18 +31,23 @@ type menuFrame struct {
 type outputTick struct{ transcript *transcript }
 
 type model struct {
-	ctx    context.Context
-	newCLI func() *cli.Command
-	title  string
-	menu   []menuFrame
-	page   page
-	width  int
-	height int
+	ctx           context.Context
+	newCLI        func() *cli.Command
+	title         string
+	menu          []menuFrame
+	page          page
+	width         int
+	height        int
+	reload        func(string) (*command, string, error)
+	relayOverride string
+	relayInit     bool
+	relayState    string
 
 	command *command
 	values  []value
 	field   int
 	editing bool
+	custom  bool
 	cursor  int
 	problem string
 	line    textinput.Model
@@ -76,9 +82,9 @@ func (m *model) resize(width, height int) {
 	m.width, m.height = max(1, width), max(1, height)
 	m.line.SetWidth(max(1, m.contentWidth()-4))
 	m.multi.SetWidth(max(1, m.contentWidth()-2))
-	m.multi.SetHeight(max(1, min(8, height-12)))
+	m.multi.SetHeight(max(1, min(8, m.bodyHeight()-6)))
 	m.output.SetWidth(m.contentWidth())
-	m.output.SetHeight(max(1, height-9))
+	m.output.SetHeight(max(1, m.bodyHeight()-2))
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -101,6 +107,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "Failed (exit " + strconv.Itoa(event.code) + ")"
 		default:
 			m.status = "Completed"
+			m.refreshWorkspace()
 		}
 	case tea.KeyPressMsg:
 		return m, m.key(event)
@@ -117,6 +124,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) key(event tea.KeyPressMsg) tea.Cmd {
+	if !m.editingText() && quitKey(event.Key()) {
+		m.stop()
+		return tea.Quit
+	}
 	key := event.String()
 	if key == "ctrl+c" {
 		if m.cancel != nil {
@@ -137,6 +148,31 @@ func (m *model) key(event tea.KeyPressMsg) tea.Cmd {
 		return m.outputKey(event)
 	}
 	return nil
+}
+
+func (m *model) editingText() bool {
+	if m.page != fieldPage {
+		return false
+	}
+	switch m.command.fields[m.field].kind {
+	case boolFlag:
+		return false
+	case listFlag:
+		return m.custom
+	default:
+		return true
+	}
+}
+
+func quitKey(key tea.Key) bool {
+	if key.Mod & ^(tea.ModShift|tea.ModCapsLock|tea.ModNumLock) != 0 {
+		return false
+	}
+	switch key.Code {
+	case 'q', 'Q', 'й', 'Й':
+		return true
+	}
+	return key.BaseCode == 'q'
 }
 
 func move(cursor, count int, key string) int {
@@ -162,7 +198,10 @@ func (m *model) menuKey(key string) tea.Cmd {
 		}
 		m.menu = m.menu[:len(m.menu)-1]
 	case "?":
-		return m.help(frame.group.path)
+		if len(frame.group.children) > 0 {
+			return m.help(frame.group.children[frame.cursor].path)
+		}
+		return nil
 	case "enter", "right":
 		if len(frame.group.children) == 0 {
 			return nil
@@ -177,16 +216,16 @@ func (m *model) menuKey(key string) tea.Cmd {
 		if len(selected.fields) == 0 {
 			return m.run(selected.path, "")
 		}
-		return m.nextRequired(0)
+		return m.nextQuestion(0)
 	default:
 		frame.cursor = move(frame.cursor, len(frame.group.children), key)
 	}
 	return nil
 }
 
-func (m *model) nextRequired(start int) tea.Cmd {
+func (m *model) nextQuestion(start int) tea.Cmd {
 	for index := start; index < len(m.command.fields); index++ {
-		if m.command.fields[index].required && m.command.visible(index, m.values) {
+		if (m.command.fields[index].required || m.command.fields[index].kind == listFlag) && m.command.visible(index, m.values) {
 			return m.openField(index, false)
 		}
 	}
@@ -195,9 +234,11 @@ func (m *model) nextRequired(start int) tea.Cmd {
 }
 
 func (m *model) openField(index int, editing bool) tea.Cmd {
-	m.page, m.field, m.editing, m.problem, m.cursor = fieldPage, index, editing, "", 0
+	m.page, m.field, m.editing, m.problem, m.cursor, m.custom = fieldPage, index, editing, "", 0, false
 	f, v := m.command.fields[index], m.values[index]
 	switch f.kind {
+	case listFlag:
+		return nil
 	case boolFlag:
 		if v.set {
 			m.cursor = 2
@@ -226,6 +267,10 @@ func (m *model) updateInput(msg tea.Msg) tea.Cmd {
 	switch m.command.fields[m.field].kind {
 	case stdin:
 		m.multi, cmd = m.multi.Update(msg)
+	case listFlag:
+		if m.custom {
+			m.line, cmd = m.line.Update(msg)
+		}
 	case boolFlag:
 	default:
 		m.line, cmd = m.line.Update(msg)
@@ -250,22 +295,15 @@ func (m *model) currentValue() value {
 
 func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 	f := m.command.fields[m.field]
+	if f.kind == listFlag {
+		return m.listKey(event, f)
+	}
 	key := event.String()
 	switch {
 	case key == "esc":
 		m.problem = ""
 		m.values[m.field] = m.currentValue()
-		if !m.editing {
-			for index := m.field - 1; index >= 0; index-- {
-				if m.command.fields[index].required {
-					return m.openField(index, false)
-				}
-			}
-			m.page = menuPage
-		} else {
-			m.page, m.cursor = reviewPage, 0
-		}
-		return nil
+		return m.backFromField()
 	case key == "ctrl+u" && !f.required:
 		m.values[m.field] = value{}
 		m.page, m.cursor = reviewPage, 0
@@ -294,7 +332,7 @@ func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 			m.page, m.cursor = reviewPage, 0
 			return nil
 		}
-		return m.nextRequired(m.field + 1)
+		return m.nextQuestion(m.field + 1)
 	case f.kind == boolFlag:
 		m.cursor = move(m.cursor, 3, key)
 		return nil
@@ -302,6 +340,104 @@ func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 		m.problem = ""
 		return m.updateInput(event)
 	}
+}
+
+func (m *model) backFromField() tea.Cmd {
+	m.problem = ""
+	if m.editing {
+		m.page, m.cursor = reviewPage, 0
+		return nil
+	}
+	for index := m.field - 1; index >= 0; index-- {
+		if m.command.fields[index].required || m.command.fields[index].kind == listFlag {
+			return m.openField(index, false)
+		}
+	}
+	m.page = menuPage
+	return nil
+}
+
+func (m *model) listChoices(f field) []string {
+	choices := slices.Clone(f.choices)
+	for _, selected := range m.values[m.field].items {
+		if !slices.Contains(choices, selected) {
+			choices = append(choices, selected)
+		}
+	}
+	return choices
+}
+
+func (m *model) listKey(event tea.KeyPressMsg, f field) tea.Cmd {
+	key := event.String()
+	selected := &m.values[m.field]
+	if m.custom {
+		switch key {
+		case "esc":
+			m.custom = false
+		case "enter":
+			source := strings.TrimSpace(m.line.Value())
+			if source != "" && !slices.Contains(selected.items, source) {
+				selected.items = append(selected.items, source)
+				selected.set = true
+			}
+			m.custom, m.cursor = false, 0
+		default:
+			return m.updateInput(event)
+		}
+		return nil
+	}
+
+	choices := m.listChoices(f)
+	count := 1 + len(choices)
+	if f.name == "package" {
+		count++
+	}
+	switch key {
+	case "esc":
+		return m.backFromField()
+	case "enter", "space":
+		switch {
+		case m.cursor == 0:
+			if key == "space" {
+				return nil
+			}
+			if m.editing {
+				m.page, m.cursor = reviewPage, 0
+				return nil
+			}
+			return m.nextQuestion(m.field + 1)
+		case m.cursor > len(choices):
+			m.custom = true
+			m.line.Placeholder, m.line.EchoMode = "", textinput.EchoNormal
+			m.line.SetValue("")
+			return m.line.Focus()
+		default:
+			option := choices[m.cursor-1]
+			if index := slices.Index(selected.items, option); index >= 0 {
+				selected.items = slices.Delete(selected.items, index, index+1)
+			} else {
+				selected.items = append(selected.items, option)
+			}
+			selected.set = len(selected.items) != 0
+			m.cursor = min(m.cursor, len(m.listChoices(f)))
+		}
+	default:
+		m.cursor = move(m.cursor, count, key)
+	}
+	return nil
+}
+
+func (m *model) refreshWorkspace() {
+	if !m.relayInit || m.reload == nil {
+		return
+	}
+	tree, title, err := m.reload(m.relayState)
+	if err != nil {
+		m.status = err.Error()
+		return
+	}
+	m.relayOverride = m.relayState
+	m.title, m.menu = title, []menuFrame{{group: tree}}
 }
 
 func (m *model) reviewFields() []int {
@@ -368,6 +504,15 @@ func (m *model) outputKey(event tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) run(args []string, input string) tea.Cmd {
+	m.relayInit = m.helpFrom == nil && len(args) >= 3 && args[1] == "relay" && args[2] == "init"
+	if m.relayInit {
+		m.relayState = m.relayOverride
+		for _, arg := range args[3:] {
+			if state, ok := strings.CutPrefix(arg, "--state-dir="); ok {
+				m.relayState = state
+			}
+		}
+	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	log := &transcript{}
 	done := make(chan struct{})

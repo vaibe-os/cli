@@ -9,6 +9,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"vaibe-os/cli/internal/adapters/repository"
 	"vaibe-os/cli/internal/app/harness"
 	"vaibe-os/cli/internal/app/installpackage"
 	"vaibe-os/cli/internal/app/instanceguards"
@@ -176,12 +177,15 @@ func newApp(interactive bool) *cli.Command {
 						Action: instanceguards.Main,
 					},
 					{
-						Name:      "new",
-						Usage:     "Create a vAIbe OS instance",
-						ArgsUsage: "<folder>",
+						Name:                      "new",
+						Usage:                     "Create a vAIbe OS instance",
+						DisableSliceFlagSeparator: true,
+						ArgsUsage:                 "<folder>",
 						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "name", Usage: "Instance name (defaults to the folder name)"},
-							&cli.StringFlag{Name: "core", Value: "github.com/vaibe-os/core@1.0.0", Usage: "Core package path or Git URL, optionally followed by @revision"},
+							&cli.StringFlag{Name: "core", Value: "github.com/vaibe-os/core@main", Usage: "Core package path or Git URL, optionally followed by @revision"},
+							&cli.StringSliceFlag{Name: "harness", Usage: "Enable a supported harness (repeatable)"},
+							&cli.StringSliceFlag{Name: "package", Usage: "Install an official package or a local or Git package source (repeatable)"},
 						},
 						Action: newinstance.Main,
 					},
@@ -199,6 +203,7 @@ func newApp(interactive bool) *cli.Command {
 	if interactive {
 		app.Commands = append(app.Commands, &cli.Command{
 			Name: "tui", Usage: "Run vaibe in an interactive terminal",
+			Flags: []cli.Flag{&cli.StringFlag{Name: "state-dir", Usage: "Use this relay state directory"}},
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				return tui.Main(ctx, cmd, func() *cli.Command { return newApp(false) })
 			},
@@ -220,7 +225,7 @@ func pairFlags() []cli.Flag {
 }
 
 func relayStateFlag() cli.Flag {
-	return &cli.StringFlag{Name: "state-dir", Value: ".vaibe/var/relay", Usage: "Relay state directory"}
+	return &cli.StringFlag{Name: "state-dir", Value: repository.RelayDirectory, Usage: "Relay state directory"}
 }
 
 func messagePayloadFlags() []cli.Flag {

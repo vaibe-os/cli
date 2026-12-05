@@ -24,6 +24,10 @@ func Install(ctx context.Context, repository Repository, cache Cache, start, dep
 	if err != nil {
 		return err
 	}
+	return InstallAt(ctx, repository, cache, root, start, dependency)
+}
+
+func InstallAt(ctx context.Context, repository Repository, cache Cache, root, start, dependency string) (err error) {
 	unlock, err := repository.Lock(root)
 	if err != nil {
 		return err

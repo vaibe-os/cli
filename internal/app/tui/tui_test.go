@@ -5,11 +5,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/urfave/cli/v3"
 )
 
@@ -137,5 +140,164 @@ func key(name string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}
 	default:
 		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	}
+}
+
+func TestWorkspaceMenuFiltersCommands(t *testing.T) {
+	newCLI := func() *cli.Command {
+		return &cli.Command{Name: "vaibe", Commands: []*cli.Command{
+			{Name: "network"},
+			{Name: "instance", Commands: []*cli.Command{{Name: "new"}}},
+			{Name: "relay", Commands: []*cli.Command{
+				{Name: "init", Flags: []cli.Flag{&cli.StringFlag{Name: "state-dir"}}},
+				{Name: "office", Commands: []*cli.Command{{Name: "list", Flags: []cli.Flag{&cli.StringFlag{Name: "state-dir"}}}}},
+			}},
+		}}
+	}
+	load := func(t *testing.T, directory, override string) *command {
+		t.Helper()
+		tree, err := catalog(newCLI(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		menu, _ := workspaceMenu(tree, directory, override)
+		return menu
+	}
+
+	directory := t.TempDir()
+	first := load(t, directory, "")
+	if len(first.children) != 2 || !slices.Equal(first.children[0].path, []string{"vaibe", "instance", "new"}) ||
+		!slices.Equal(first.children[1].path, []string{"vaibe", "relay", "init"}) {
+		t.Fatalf("unexpected setup catalog: %#v", first.children)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "vaibe.yaml"), []byte("schema: {kind: Instance, version: 1.0}\nname: Example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	instance := load(t, directory, "")
+	if instance.child("relay") != nil || instance.child("network") == nil {
+		t.Fatal("instance catalog is not scoped")
+	}
+
+	relayDir := filepath.Join(directory, "relay state")
+	if err := os.Mkdir(relayDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(relayDir, "relay.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, location := range [][2]string{{directory, "relay state"}, {relayDir, ""}} {
+		relay := load(t, location[0], location[1])
+		if relay.name != "relay" || relay.child("instance") != nil {
+			t.Fatal("relay catalog is not scoped")
+		}
+		args, _, err := relay.child("office").child("list").invocation([]value{{}})
+		if err != nil || !slices.Contains(args, "--state-dir="+relayDir) {
+			t.Fatalf("invocation = %q, %v", args, err)
+		}
+	}
+}
+
+func TestInstanceWizardCollectsRepeatableFlags(t *testing.T) {
+	newCLI := func() *cli.Command {
+		return &cli.Command{Name: "vaibe", Commands: []*cli.Command{{
+			Name: "instance", Commands: []*cli.Command{{
+				Name: "new", ArgsUsage: "<folder>", Flags: []cli.Flag{
+					&cli.StringSliceFlag{Name: "harness"}, &cli.StringSliceFlag{Name: "package"},
+				},
+			}},
+		}}}
+	}
+	tree, err := catalog(newCLI(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t.Context(), tree, "Example", newCLI)
+	m.menuKey("enter")
+	m.menuKey("enter")
+	m.line.SetValue("Demo")
+	m.fieldKey(key("enter"))
+	m.cursor = 1
+	m.fieldKey(key("enter"))
+	m.cursor = 2
+	m.fieldKey(key("enter"))
+	m.cursor = 0
+	m.fieldKey(key("enter"))
+	m.cursor = 1
+	m.fieldKey(key("enter"))
+	m.cursor = 0
+	m.fieldKey(key("enter"))
+	args, _, err := m.command.invocation(m.values)
+	want := []string{"vaibe", "instance", "new", "--harness=claude", "--harness=codex", "--package=project-manager", "--", "Demo"}
+	if m.page != reviewPage || err != nil || !slices.Equal(args, want) {
+		t.Fatalf("page %v, invocation = %q, %v", m.page, args, err)
+	}
+}
+
+func TestViewCentersLogoAndMenu(t *testing.T) {
+	tree, err := catalog(&cli.Command{Name: "vaibe", Commands: []*cli.Command{
+		{Name: "network", Usage: "Connect vAIbe OS instances"},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t.Context(), tree, "Studio", nil)
+	m.resize(100, 30)
+	rendered := m.View().Content
+	if !strings.Contains(rendered, ai.Render("IIIII")) {
+		t.Fatal("AI glyph does not use the logo accent")
+	}
+	lines := strings.Split(ansi.Strip(rendered), "\n")
+	start := slices.IndexFunc(lines, func(line string) bool { return line != "" })
+	if start <= 0 || start != (30-(len(lines)-start))/2 {
+		t.Fatalf("screen is not centered vertically: %q", lines)
+	}
+	firstRow := ansi.Strip(m.header()[0])
+	if ansi.StringWidth(firstRow) != logoWidth || lines[start] != strings.Repeat(" ", (100-logoWidth)/2)+firstRow {
+		t.Fatalf("logo is not horizontally centered: %q", lines[start])
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "Choose a command") && !strings.HasPrefix(line, strings.Repeat(" ", 23)+"◆") {
+			t.Fatalf("menu is not centered: %q", line)
+		}
+	}
+
+	m.resize(39, 12)
+	compact := ansi.Strip(m.View().Content)
+	if !strings.Contains(compact, "vAIbe-OS") || !strings.Contains(compact, "network") {
+		t.Fatalf("expected a compact logo and the menu: %q", compact)
+	}
+	for _, line := range strings.Split(compact, "\n") {
+		if ansi.StringWidth(line) > 39 {
+			t.Fatalf("compact screen wraps: %q", line)
+		}
+	}
+}
+
+func TestQuitKeyRespectsLayoutAndTextInput(t *testing.T) {
+	tree, err := catalog(&cli.Command{Name: "vaibe", Commands: []*cli.Command{
+		{Name: "new", ArgsUsage: "<folder>"},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(t.Context(), tree, "Example", nil)
+	for _, k := range []tea.Key{{Code: 'q'}, {Code: 'й'}, {Code: 'φ', BaseCode: 'q'}} {
+		cmd := m.key(tea.KeyPressMsg(k))
+		if cmd == nil {
+			t.Fatalf("quit action missing for key %+v", k)
+		}
+		if _, ok := cmd().(tea.QuitMsg); !ok {
+			t.Fatalf("key %+v did not quit", k)
+		}
+	}
+	if quitKey(tea.Key{Code: 'q', Mod: tea.ModCtrl}) {
+		t.Fatal("modified key activated the quit shortcut")
+	}
+	m.menuKey("enter")
+	for _, r := range "qй" {
+		m.key(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if m.line.Value() != "qй" || m.page != fieldPage {
+		t.Fatalf("quit shortcut interfered with typing: %q", m.line.Value())
 	}
 }

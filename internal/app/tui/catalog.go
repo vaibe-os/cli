@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/urfave/cli/v3"
+
+	"vaibe-os/cli/internal/usecase/harness"
+	"vaibe-os/cli/internal/usecase/packagesource"
 )
 
 type fieldKind uint8
@@ -16,6 +19,7 @@ const (
 	textFlag
 	intFlag
 	boolFlag
+	listFlag
 	stdin
 )
 
@@ -23,6 +27,8 @@ type field struct {
 	name, label, usage, defaultValue string
 	kind                             fieldKind
 	required, secret                 bool
+	implicit                         string
+	choices                          []string
 }
 
 type command struct {
@@ -65,6 +71,17 @@ func catalog(definition *cli.Command, parents []string) (*command, error) {
 		case *cli.BoolFlag:
 			f = field{name: typed.Name, usage: typed.Usage, defaultValue: strconv.FormatBool(typed.Value), kind: boolFlag, required: typed.Required}
 			hidden, hideDefault = typed.Hidden, typed.HideDefault
+		case *cli.StringSliceFlag:
+			f = field{name: typed.Name, usage: typed.Usage, kind: listFlag, required: typed.Required}
+			hidden, hideDefault = typed.Hidden, typed.HideDefault
+			switch f.name {
+			case "harness":
+				f.choices = harness.Available()
+			case "package":
+				for _, pkg := range packagesource.OfficialPackages() {
+					f.choices = append(f.choices, pkg.Name)
+				}
+			}
 		default:
 			return nil, fmt.Errorf("unsupported flag %v in %s", flag.Names(), strings.Join(item.path, " "))
 		}
@@ -85,8 +102,9 @@ func catalog(definition *cli.Command, parents []string) (*command, error) {
 }
 
 type value struct {
-	text string
-	set  bool
+	text  string
+	set   bool
+	items []string
 }
 
 func (item *command) visible(index int, values []value) bool {
@@ -109,7 +127,16 @@ func (item *command) invocation(values []value) ([]string, string, error) {
 		if (f.required || f.kind == stdin) && (!v.set || v.text == "") {
 			return nil, "", fmt.Errorf("%s is required", f.label)
 		}
+		if f.kind == listFlag {
+			for _, selected := range v.items {
+				args = append(args, f.label+"="+selected)
+			}
+			continue
+		}
 		if !v.set {
+			if f.implicit != "" {
+				args = append(args, f.label+"="+f.implicit)
+			}
 			continue
 		}
 		switch f.kind {

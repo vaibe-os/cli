@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -11,16 +12,66 @@ import (
 
 var (
 	accent = lipgloss.NewStyle().Foreground(lipgloss.Color("#45CFBB"))
+	ai     = lipgloss.NewStyle().Foreground(lipgloss.Color("#CF9AFF"))
 	strong = lipgloss.NewStyle().Bold(true)
 )
 
+type glyph struct {
+	rows [5]string
+	ai   bool
+}
+
+var logo = []glyph{
+	{rows: [5]string{"     ", "     ", "v   v", " v v ", "  v  "}},
+	{rows: [5]string{"  A  ", " A A ", "AAAAA", "A   A", "A   A"}, ai: true},
+	{rows: [5]string{"IIIII", "  I  ", "  I  ", "  I  ", "IIIII"}, ai: true},
+	{rows: [5]string{"b    ", "b    ", "bbbb ", "b   b", "bbbb "}},
+	{rows: [5]string{"     ", "     ", " eee ", "eeeee", " eeee"}},
+	{rows: [5]string{"   ", "   ", "---", "   ", "   "}},
+	{rows: [5]string{" OOO ", "O   O", "O   O", "O   O", " OOO "}},
+	{rows: [5]string{" SSSS", "S    ", " SSS ", "    S", "SSSS "}},
+}
+
+const logoWidth = 45
+
+func (m *model) fullLogo() bool {
+	return m.width >= logoWidth && m.height >= 20
+}
+
+func (m *model) header() []string {
+	var lines []string
+	if m.fullLogo() {
+		for row := range logo[0].rows {
+			parts := make([]string, 0, len(logo))
+			for _, letter := range logo {
+				style := accent
+				if letter.ai {
+					style = ai
+				}
+				parts = append(parts, style.Render(letter.rows[row]))
+			}
+			lines = append(lines, strings.Join(parts, " "))
+		}
+	} else {
+		lines = append(lines, accent.Render("v")+ai.Render("AI")+accent.Render("be-OS"))
+	}
+	return append(lines, singleLine(m.title), "")
+}
+
 func (m *model) contentWidth() int {
-	return max(1, min(m.width, 100)-6)
+	return max(1, min(m.width, 82)-6)
+}
+
+func (m *model) bodyHeight() int {
+	rows := 5
+	if m.fullLogo() {
+		rows += 4
+	}
+	return max(1, m.height-rows)
 }
 
 func (m *model) View() tea.View {
-	lines := []string{" " + accent.Render(strong.Render("vAIbe")) + " / " + singleLine(m.title), ""}
-	height := max(1, m.height-4)
+	height := m.bodyHeight()
 	var body []string
 	var anchor int
 	var keys string
@@ -33,11 +84,11 @@ func (m *model) View() tea.View {
 			if i == frame.cursor {
 				anchor = len(body)
 			}
-			body = append(body, m.commandChoice(i == frame.cursor, child)...)
+			body = append(body, m.commandChoice(i == frame.cursor, frame.group, child)...)
 		}
 		keys = "↑↓ Choose   Enter Continue   Esc Back   ? Help"
 		if len(m.menu) == 1 {
-			keys = "↑↓ Choose   Enter Continue   Esc Exit   ? Help"
+			keys = "↑↓ Choose   Enter Continue   ? Help"
 		}
 	case fieldPage:
 		body = trail(m.command.path[1:])
@@ -56,6 +107,25 @@ func (m *model) View() tea.View {
 		}
 		keys = "Enter Continue   Esc Back"
 		switch f.kind {
+		case listFlag:
+			anchor = len(body) + m.cursor
+			if m.custom {
+				anchor = len(body)
+				body = append(body, rail("Source  "+m.line.View()))
+				break
+			}
+			body = append(body, choice(m.cursor == 0, "Continue", ""))
+			for i, option := range m.listChoices(f) {
+				mark := "[ ] "
+				if slices.Contains(m.values[m.field].items, option) {
+					mark = "[x] "
+				}
+				body = append(body, choice(m.cursor == i+1, mark+option, ""))
+			}
+			if f.name == "package" {
+				body = append(body, choice(anchor == len(body), "Add source", ""))
+			}
+			keys = "↑↓ Choose   Space Toggle   Enter Select   Esc Back"
 		case boolFlag:
 			anchor = len(body) + m.cursor
 			body = append(body,
@@ -90,6 +160,8 @@ func (m *model) View() tea.View {
 			detail := f.defaultValue
 			if v.set {
 				switch {
+				case f.kind == listFlag:
+					detail = singleLine(strings.Join(v.items, ", "))
 				case f.secret:
 					detail = "Set"
 				case v.text == "":
@@ -125,17 +197,38 @@ func (m *model) View() tea.View {
 	if m.problem != "" {
 		height = max(1, height-1)
 	}
-	lines = append(lines, visibleLines(body, anchor, height)...)
+	lines := slices.Clone(visibleLines(body, anchor, height))
 	if m.problem != "" {
 		lines = append(lines, rail(m.problem))
 	}
-	lines = append(lines, " "+accent.Render("└─")+"  "+keys)
-	for i, line := range lines {
-		lines[i] = ansi.Truncate(line, m.width, "…")
+	if !m.editingText() {
+		keys = "q Quit   " + keys
 	}
-	view := tea.NewView(strings.Join(lines, "\n"))
+	lines = append(lines, " "+accent.Render("└─")+"  "+keys)
+	view := tea.NewView(centerScreen(m.header(), lines, m.width, m.height))
 	view.AltScreen = true
+	if !m.editingText() {
+		view.KeyboardEnhancements.ReportAlternateKeys = true
+		view.KeyboardEnhancements.ReportAllKeysAsEscapeCodes = true
+	}
 	return view
+}
+
+func centerScreen(header, body []string, width, height int) string {
+	blockWidth := min(width, 56)
+	for _, line := range body {
+		blockWidth = max(blockWidth, min(width, ansi.StringWidth(line)))
+	}
+	margin := strings.Repeat(" ", (width-blockWidth)/2)
+	lines := make([]string, max(0, (height-len(header)-len(body))/2))
+	for _, line := range header {
+		line = ansi.Truncate(line, width, "…")
+		lines = append(lines, strings.Repeat(" ", max(0, (width-ansi.StringWidth(line))/2))+line)
+	}
+	for _, line := range body {
+		lines = append(lines, margin+ansi.Truncate(line, blockWidth, "…"))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func trail(steps []string) []string {
@@ -154,11 +247,15 @@ func rail(line string) string {
 	return " " + accent.Render("│") + "  " + line
 }
 
-func (m *model) commandChoice(selected bool, item *command) []string {
-	if ansi.StringWidth(item.name+"  ·  "+item.usage) <= m.contentWidth() || item.usage == "" {
-		return []string{choice(selected, item.name, item.usage)}
+func (m *model) commandChoice(selected bool, parent, item *command) []string {
+	label := item.name
+	if len(item.path) > len(parent.path)+1 {
+		label = strings.Join(item.path[len(parent.path):], " ")
 	}
-	lines := []string{choice(selected, item.name, "")}
+	if ansi.StringWidth(label+"  ·  "+item.usage) <= m.contentWidth() || item.usage == "" {
+		return []string{choice(selected, label, item.usage)}
+	}
+	lines := []string{choice(selected, label, "")}
 	for _, line := range strings.Split(ansi.Wrap(item.usage, max(1, m.contentWidth()-2), ""), "\n") {
 		lines = append(lines, rail("  "+line))
 	}

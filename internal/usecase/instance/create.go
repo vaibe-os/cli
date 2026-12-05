@@ -21,7 +21,7 @@ type PackageInstaller interface {
 	Install(ctx context.Context, source entity.PackageSource, destination string) error
 }
 
-func Create(ctx context.Context, repository Repository, installer PackageInstaller, folder, name, dependency string) (err error) {
+func Create(ctx context.Context, repository Repository, installer PackageInstaller, folder, name, dependency string, configure func(context.Context, string, string) error) (err error) {
 	target, err := filepath.Abs(folder)
 	if err != nil {
 		return err
@@ -51,5 +51,11 @@ func Create(ctx context.Context, repository Repository, installer PackageInstall
 	if err := installer.Install(ctx, source, filepath.Join(packages, "core")); err != nil {
 		return fmt.Errorf("install core package: %w", err)
 	}
-	return repository.Save(target, entity.Instance{Name: name, Dependencies: []string{source.Dependency}})
+	if err := repository.Save(target, entity.Instance{Name: name, Dependencies: []string{source.Dependency}}); err != nil {
+		return err
+	}
+	if configure != nil {
+		return configure(ctx, base, target)
+	}
+	return nil
 }
