@@ -29,6 +29,8 @@ type field struct {
 	required, secret                 bool
 	implicit                         string
 	choices                          []string
+	picker                           pickerKind
+	prompt                           bool
 }
 
 type command struct {
@@ -98,7 +100,54 @@ func catalog(definition *cli.Command, parents []string) (*command, error) {
 			item.fields = append(item.fields, field{label: "stdin", kind: stdin, secret: true})
 		}
 	}
+	item.configurePickers()
 	return item, nil
+}
+
+func (item *command) configurePickers() {
+	var pickers map[string]pickerKind
+	switch strings.Join(item.path[1:], " ") {
+	case "harness add":
+		pickers = map[string]pickerKind{"<harness>": availableHarnesses}
+	case "harness del":
+		pickers = map[string]pickerKind{"<harness>": configuredHarnesses}
+	case "package install":
+		pickers = map[string]pickerKind{"[<source>[@<revision>]]": packageSources}
+	case "relay office remove":
+		pickers = map[string]pickerKind{"<name>": relayOffices}
+	case "relay invite":
+		pickers = map[string]pickerKind{"--office": relayOffices}
+	case "team invite-device", "team publish", "team admin":
+		pickers = map[string]pickerKind{"<member-id>": teamMembers}
+	case "team revoke":
+		pickers = map[string]pickerKind{"<id>": teamTargets}
+	case "instance guards":
+		pickers = map[string]pickerKind{"--format": guardFormats}
+	case "message send":
+		pickers = map[string]pickerKind{
+			"<peer-id>": networkPeers, "--member": peerMembers, "--visibility": messageVisibility,
+			"--package": messagePackages, "--type": messageTypes, "--version": messageVersions, "--file": payloadInput,
+		}
+	case "message decide":
+		pickers = map[string]pickerKind{
+			"<message-id>": inboxMessages, "--sender": messageSenders,
+			"--package": messagePackages, "--type": messageTypes, "--version": messageVersions, "--file": payloadInput,
+		}
+	case "message assign":
+		pickers = map[string]pickerKind{"<message-id>": inboxMessages, "--sender": messageSenders, "--member": teamMembers}
+	case "message claim":
+		pickers = map[string]pickerKind{"<message-id>": inboxMessages, "--sender": messageSenders, "--project": localProjects}
+	case "message show", "message renew", "message release":
+		pickers = map[string]pickerKind{"<message-id>": inboxMessages, "--sender": messageSenders}
+	}
+	for index := range item.fields {
+		f := &item.fields[index]
+		f.picker = pickers[f.label]
+		f.prompt = f.picker == packageSources || f.picker == relayOffices
+		if item.name == "send" && (f.picker == messagePackages || f.picker == messageTypes || f.picker == payloadInput) {
+			f.required = true
+		}
+	}
 }
 
 type value struct {

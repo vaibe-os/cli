@@ -45,6 +45,7 @@ func Main(ctx context.Context, cmd *cli.Command, newCLI func() *cli.Command) err
 		return err
 	}
 	worker := newModel(ctx, tree, title, newCLI)
+	worker.directory = directory
 	worker.reload = load
 	worker.relayOverride = relayOverride
 	program := tea.NewProgram(worker, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output))

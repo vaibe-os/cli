@@ -66,6 +66,9 @@ shows relay commands. In other directories, choose **instance new** or
 
 Use the arrow keys to choose a command and **Enter** to continue. The instance
 wizard lets you choose harnesses and packages before running `instance new`.
+Other commands offer choices from the current workspace, including harnesses,
+relay offices, peers, team members, and inbox messages. The package installer
+offers official packages and accepts custom sources.
 Use **Esc** to go back and **Ctrl+C** to cancel a running command. Press **q**
 or **й** outside text fields to quit. Terminals that report physical keys
 also support the same key in other layouts. For

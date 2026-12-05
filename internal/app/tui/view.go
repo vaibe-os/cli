@@ -91,8 +91,49 @@ func (m *model) View() tea.View {
 			body = append(body, rail(""))
 		}
 		keys = "Enter Continue   Esc Back"
-		switch f.kind {
-		case listFlag:
+		switch {
+		case f.picker != noPicker:
+			if m.custom {
+				body = append(body, rail(m.line.View()))
+				break
+			}
+			keys = "↑↓ Choose   Enter Select   Esc Back"
+			if m.loadingOptions {
+				body = append(body, rail("Loading options…"))
+				keys = "Esc Back"
+				break
+			}
+			if m.optionError != "" {
+				body = append(body, rail(m.optionError))
+			} else if len(m.options) == 0 {
+				body = append(body, rail("No available options"))
+			}
+			anchor = len(body) + m.cursor
+			options := m.pickerOptions(f)
+			if len(options) == 0 && !f.picker.customInput() {
+				keys = "Esc Back"
+			}
+			for i, opt := range options {
+				label, detail := opt.text, opt.detail
+				switch f.picker {
+				case networkPeers, peerMembers, teamMembers, teamTargets, inboxMessages:
+					if detail != "" {
+						label, detail = detail, label
+					}
+				}
+				if label == "" {
+					label, detail = detail, label
+				}
+				body = append(body, choice(m.cursor == i, singleLine(label), singleLine(detail)))
+			}
+			if f.picker.customInput() {
+				label := "Enter a source"
+				if f.picker == payloadInput {
+					label = "Enter a file path"
+				}
+				body = append(body, choice(m.cursor == len(options), label, ""))
+			}
+		case f.kind == listFlag:
 			anchor = len(body) + m.cursor
 			if m.custom {
 				anchor = len(body)
@@ -111,14 +152,14 @@ func (m *model) View() tea.View {
 				body = append(body, choice(anchor == len(body), "Add source", ""))
 			}
 			keys = "↑↓ Choose   Space Toggle   Enter Select   Esc Back"
-		case boolFlag:
+		case f.kind == boolFlag:
 			anchor = len(body) + m.cursor
 			body = append(body,
 				choice(m.cursor == 0, "Default", f.defaultValue),
 				choice(m.cursor == 1, "true", ""),
 				choice(m.cursor == 2, "false", ""))
 			keys = "↑↓ Choose   " + keys
-		case stdin:
+		case f.kind == stdin:
 			anchor = len(body)
 			for _, line := range strings.Split(m.multi.View(), "\n") {
 				body = append(body, rail(line))

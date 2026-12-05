@@ -51,7 +51,7 @@ func TestWizardPassesStdinAndPreservesExitStatus(t *testing.T) {
 	newCLI := func() *cli.Command {
 		return &cli.Command{Name: "vaibe", Commands: []*cli.Command{{
 			Name: "message", Commands: []*cli.Command{{
-				Name: "send", ArgsUsage: "<peer-id>", Flags: []cli.Flag{&cli.StringFlag{Name: "file"}},
+				Name: "test", ArgsUsage: "<peer-id>", Flags: []cli.Flag{&cli.StringFlag{Name: "file"}},
 				Action: func(_ context.Context, cmd *cli.Command) error {
 					gotArg = cmd.Args().First()
 					payload, err := io.ReadAll(cmd.Reader)
@@ -100,7 +100,7 @@ func TestWizardPassesStdinAndPreservesExitStatus(t *testing.T) {
 	}
 	// The same runner must preserve an empty cli.Exit message without exiting the TUI.
 	var out bytes.Buffer
-	got := execute(t.Context(), newCLI(), []string{"vaibe", "message", "send", "--file=-", "--", "peer"}, payload, &out)
+	got := execute(t.Context(), newCLI(), []string{"vaibe", "message", "test", "--file=-", "--", "peer"}, payload, &out)
 	if got.code != 2 || got.cancelled {
 		t.Fatalf("result = %+v", got)
 	}

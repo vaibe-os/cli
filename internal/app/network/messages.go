@@ -226,6 +226,24 @@ func validProjectName(project string) bool {
 	return filepath.IsLocal(project) && fs.ValidPath(project) && !strings.ContainsAny(project, "/\\") && project != "."
 }
 
+// ReviewProjects lists the project folders accepted by message claim.
+func ReviewProjects(root string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(root, "projects"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if checkReviewProject(root, entry.Name()) == nil {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
 func checkReviewProject(root, project string) error {
 	if !validProjectName(project) {
 		return errors.New("specify an existing local project folder name")

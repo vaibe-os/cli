@@ -33,6 +33,7 @@ type outputTick struct{ transcript *transcript }
 type model struct {
 	ctx           context.Context
 	newCLI        func() *cli.Command
+	directory     string
 	title         string
 	menu          []menuFrame
 	page          page
@@ -52,6 +53,11 @@ type model struct {
 	problem string
 	line    textinput.Model
 	multi   textarea.Model
+
+	options        []option
+	optionRequest  int
+	loadingOptions bool
+	optionError    string
 
 	output   viewport.Model
 	log      *transcript
@@ -91,6 +97,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch event := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.resize(event.Width, event.Height)
+	case optionsLoaded:
+		if m.page == fieldPage && event.request == m.optionRequest {
+			m.options, m.loadingOptions, m.cursor = event.options, false, 0
+			if event.err != nil {
+				m.optionError = singleLine(event.err.Error())
+			}
+			m.selectCurrentOption()
+		}
 	case outputTick:
 		if m.log == event.transcript && m.cancel != nil {
 			m.refreshOutput()
@@ -154,7 +168,11 @@ func (m *model) editingText() bool {
 	if m.page != fieldPage {
 		return false
 	}
-	switch m.command.fields[m.field].kind {
+	f := m.command.fields[m.field]
+	if f.picker != noPicker {
+		return m.custom
+	}
+	switch f.kind {
 	case boolFlag:
 		return false
 	case listFlag:
@@ -225,7 +243,8 @@ func (m *model) menuKey(key string) tea.Cmd {
 
 func (m *model) nextQuestion(start int) tea.Cmd {
 	for index := start; index < len(m.command.fields); index++ {
-		if (m.command.fields[index].required || m.command.fields[index].kind == listFlag) && m.command.visible(index, m.values) {
+		f := m.command.fields[index]
+		if (f.required || f.prompt || f.kind == listFlag) && m.command.visible(index, m.values) {
 			return m.openField(index, false)
 		}
 	}
@@ -235,7 +254,11 @@ func (m *model) nextQuestion(start int) tea.Cmd {
 
 func (m *model) openField(index int, editing bool) tea.Cmd {
 	m.page, m.field, m.editing, m.problem, m.cursor, m.custom = fieldPage, index, editing, "", 0, false
+	m.optionRequest++
 	f, v := m.command.fields[index], m.values[index]
+	if f.picker != noPicker {
+		return m.loadOptions(f)
+	}
 	switch f.kind {
 	case listFlag:
 		return nil
@@ -264,7 +287,11 @@ func (m *model) openField(index int, editing bool) tea.Cmd {
 
 func (m *model) updateInput(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
-	switch m.command.fields[m.field].kind {
+	f := m.command.fields[m.field]
+	if f.picker != noPicker && !m.custom {
+		return nil
+	}
+	switch f.kind {
 	case stdin:
 		m.multi, cmd = m.multi.Update(msg)
 	case listFlag:
@@ -295,6 +322,9 @@ func (m *model) currentValue() value {
 
 func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 	f := m.command.fields[m.field]
+	if f.picker != noPicker {
+		return m.pickerKey(event, f)
+	}
 	if f.kind == listFlag {
 		return m.listKey(event, f)
 	}
@@ -305,9 +335,7 @@ func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 		m.values[m.field] = m.currentValue()
 		return m.backFromField()
 	case key == "ctrl+u" && !f.required:
-		m.values[m.field] = value{}
-		m.page, m.cursor = reviewPage, 0
-		return nil
+		return m.completeField(f, value{})
 	case key == "enter" && f.kind != stdin || key == "ctrl+d" && f.kind == stdin:
 		v := m.currentValue()
 		if f.required && (!v.set || v.text == "") {
@@ -323,16 +351,7 @@ func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 		if !v.set && (f.kind == textFlag && key == "enter") {
 			v.set = true
 		}
-		m.values[m.field], m.problem = v, ""
-		if m.editing {
-			if f.name == "file" && v.text == "-" && m.field+1 < len(m.values) &&
-				m.command.fields[m.field+1].kind == stdin && !m.values[m.field+1].set {
-				return m.openField(m.field+1, true)
-			}
-			m.page, m.cursor = reviewPage, 0
-			return nil
-		}
-		return m.nextQuestion(m.field + 1)
+		return m.completeField(f, v)
 	case f.kind == boolFlag:
 		m.cursor = move(m.cursor, 3, key)
 		return nil
@@ -342,6 +361,26 @@ func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 	}
 }
 
+func (m *model) completeField(f field, v value) tea.Cmd {
+	if previous := m.values[m.field]; f.name == "state-dir" && (previous.text != v.text || previous.set != v.set) {
+		for i, field := range m.command.fields {
+			if field.picker == relayOffices {
+				m.values[i] = value{}
+			}
+		}
+	}
+	m.values[m.field], m.problem = v, ""
+	if f.name == "file" && v.text == "-" && m.field+1 < len(m.values) &&
+		m.command.fields[m.field+1].kind == stdin && !m.values[m.field+1].set {
+		return m.openField(m.field+1, m.editing)
+	}
+	if m.editing {
+		m.page, m.cursor = reviewPage, 0
+		return nil
+	}
+	return m.nextQuestion(m.field + 1)
+}
+
 func (m *model) backFromField() tea.Cmd {
 	m.problem = ""
 	if m.editing {
@@ -349,7 +388,8 @@ func (m *model) backFromField() tea.Cmd {
 		return nil
 	}
 	for index := m.field - 1; index >= 0; index-- {
-		if m.command.fields[index].required || m.command.fields[index].kind == listFlag {
+		f := m.command.fields[index]
+		if (f.required || f.prompt || f.kind == listFlag || f.kind == stdin) && m.command.visible(index, m.values) {
 			return m.openField(index, false)
 		}
 	}
