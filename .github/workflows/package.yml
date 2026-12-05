@@ -187,3 +187,74 @@ jobs:
             vaibe-macos-arm64.pkg:application/octet-stream \
             vaibe-windows-amd64.zip:application/zip \
             SHA256SUMS:text/plain
+
+  publish-downloads:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Publish direct downloads to GitHub Releases
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.version.outputs.channel }}
+          VAIBE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          flags=()
+          release_tag="$CHANNEL"
+          notes="Installers for vaibe $VAIBE_VERSION. Built from $GITHUB_SHA."
+          if [[ "$GITHUB_REF" == refs/heads/* ]]; then
+            head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+            if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+              echo "The branch has advanced. Skipping publication of this older commit."
+              exit 0
+            fi
+            release_tag="cli-$CHANNEL"
+            flags=(--prerelease --latest=false --target "$GITHUB_SHA")
+          else
+            flags=(--verify-tag)
+          fi
+
+          installers=(vaibe-linux-amd64.deb vaibe-macos-arm64.pkg vaibe-windows-amd64.zip)
+          sha256sum "${installers[@]}" > SHA256SUMS
+          assets=("${installers[@]}" SHA256SUMS)
+          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [[ "$GITHUB_REF" == refs/heads/* ]]; then
+              gh release upload "$release_tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$release_tag" \
+                -f sha="$GITHUB_SHA" >/dev/null
+              gh release edit "$release_tag" --notes "$notes" --repo "$GITHUB_REPOSITORY"
+            else
+              # Keep an already published installer for this version on reruns.
+              existing=$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+              if grep -Fxq SHA256SUMS <<< "$existing"; then
+                for file in "${installers[@]}"; do
+                  if ! grep -Fxq "$file" <<< "$existing"; then
+                    echo "Release $release_tag has checksums but is missing $file." >&2
+                    exit 1
+                  fi
+                done
+              else
+                for file in "${installers[@]}"; do
+                  if grep -Fxq "$file" <<< "$existing"; then
+                    gh release download "$release_tag" --pattern "$file" --clobber --repo "$GITHUB_REPOSITORY"
+                  else
+                    gh release upload "$release_tag" "$file" --repo "$GITHUB_REPOSITORY"
+                  fi
+                done
+                sha256sum "${installers[@]}" > SHA256SUMS
+                gh release upload "$release_tag" SHA256SUMS --repo "$GITHUB_REPOSITORY"
+              fi
+            fi
+          else
+            gh release create "$release_tag" "${assets[@]}" "${flags[@]}" \
+              --title "vaibe $CHANNEL" --notes "$notes" --repo "$GITHUB_REPOSITORY"
+          fi

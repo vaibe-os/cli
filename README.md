@@ -4,56 +4,57 @@ Command-line utility for vAIbe OS.
 
 ## Install the CLI
 
-Download the installer bundle from GitHub Packages with
-[ORAS](https://oras.land/docs/installation/). The bundle includes
-`SHA256SUMS`.
+Download the file for your platform directly from GitHub Releases.
 
-| Reference | Contents |
-| --- | --- |
-| `ghcr.io/vaibe-os/cli:main` | Latest development build from `main` |
-| `ghcr.io/vaibe-os/cli:vX.Y.Z` | Release built from the matching Git tag |
-| `ghcr.io/vaibe-os/cli:dev-vX.Y.Z` | Latest build from the matching development branch, if it exists |
+| Platform | Latest stable release | Latest build from `main` |
+| --- | --- | --- |
+| Debian or Ubuntu amd64 | [Download .deb](https://github.com/vaibe-os/cli/releases/latest/download/vaibe-linux-amd64.deb) | [Download .deb](https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-linux-amd64.deb) |
+| macOS Apple Silicon | [Download .pkg](https://github.com/vaibe-os/cli/releases/latest/download/vaibe-macos-arm64.pkg) | [Download .pkg](https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-macos-arm64.pkg) |
+| Windows x64 | [Download .zip](https://github.com/vaibe-os/cli/releases/latest/download/vaibe-windows-amd64.zip) | [Download .zip](https://github.com/vaibe-os/cli/releases/download/cli-main/vaibe-windows-amd64.zip) |
 
-Replace `vX.Y.Z` with a published version. Use `main` for testing.
+The stable links become available after the first tagged release. Find specific
+versions, optional `dev-vX.Y.Z` previews, and `SHA256SUMS` under
+[Releases](https://github.com/vaibe-os/cli/releases).
 
-### Linux amd64 (Debian and Ubuntu)
+### Linux amd64
+
+From the directory where you downloaded the package:
 
 ```sh
-oras pull ghcr.io/vaibe-os/cli:vX.Y.Z --output ./vaibe-install
-sudo apt install ./vaibe-install/vaibe-linux-amd64.deb
+sudo apt install ./vaibe-linux-amd64.deb
 vaibe --version
 ```
 
-If you switch from a release to `main`, APT may report a downgrade because
-development builds use a lower Debian package version.
+APT may report a downgrade if you switch from a stable release to a build
+from `main`.
 
 ### macOS (Apple Silicon)
 
+From the directory where you downloaded the package:
+
 ```sh
-oras pull ghcr.io/vaibe-os/cli:vX.Y.Z --output ./vaibe-install
-sudo installer -pkg ./vaibe-install/vaibe-macos-arm64.pkg -target /
+sudo installer -pkg ./vaibe-macos-arm64.pkg -target /
 vaibe --version
 ```
 
-The package installs to `/usr/local/bin`. It is unsigned.
+The unsigned package installs to `/usr/local/bin`.
 
 ### Windows x64
 
+Extract the ZIP and open PowerShell in the extracted directory:
+
 ```powershell
-oras pull ghcr.io/vaibe-os/cli:vX.Y.Z --output ./vaibe-install
-Expand-Archive -LiteralPath ./vaibe-install/vaibe-windows-amd64.zip -DestinationPath ./vaibe-install/windows -Force
-& ./vaibe-install/windows/install.ps1
+.\install.ps1
 vaibe --version
 ```
 
-The PowerShell installer copies `vaibe.exe` to `%LOCALAPPDATA%\vAIbe OS\bin`
-and adds that directory to your user PATH. It runs without administrator
-privileges. Use `-InstallDirectory` to choose another directory.
+The installer copies `vaibe.exe` to `%LOCALAPPDATA%\vAIbe OS\bin` and adds
+that directory to your user PATH. It runs without administrator privileges.
+You can also run the extracted `vaibe.exe` directly.
 
-Git-backed packages require Git on your PATH. If the GitHub package is
-private, sign in with `oras login ghcr.io` using an account with package read
-access. For anonymous downloads, a package administrator needs to make the
-GitHub package public after its first publication.
+Git-backed packages require Git on your PATH. The same installers are
+available as OCI artifacts in GitHub Packages for automation, under
+`ghcr.io/vaibe-os/cli:main`, `:vX.Y.Z`, and `:dev-vX.Y.Z`.
 
 ## Build from source
 
