@@ -243,17 +243,19 @@ func TestViewCentersLogoAndMenu(t *testing.T) {
 	m := newModel(t.Context(), tree, "Studio", nil)
 	m.resize(100, 30)
 	rendered := m.View().Content
-	if !strings.Contains(rendered, ai.Render("IIIII")) {
-		t.Fatal("AI glyph does not use the logo accent")
-	}
 	lines := strings.Split(ansi.Strip(rendered), "\n")
 	start := slices.IndexFunc(lines, func(line string) bool { return line != "" })
 	if start <= 0 || start != (30-(len(lines)-start))/2 {
 		t.Fatalf("screen is not centered vertically: %q", lines)
 	}
-	firstRow := ansi.Strip(m.header()[0])
-	if ansi.StringWidth(firstRow) != logoWidth || lines[start] != strings.Repeat(" ", (100-logoWidth)/2)+firstRow {
-		t.Fatalf("logo is not horizontally centered: %q", lines[start])
+	for i, row := range logo {
+		if !strings.Contains(rendered, row.left+accent.Render(row.highlight)+row.right) {
+			t.Fatalf("logo row %d does not use the accent for AI", i)
+		}
+		plain := row.left + row.highlight + row.right
+		if ansi.StringWidth(plain) != logoWidth || lines[start+i] != strings.Repeat(" ", (100-logoWidth)/2)+plain {
+			t.Fatalf("logo is not horizontally centered: %q", lines[start+i])
+		}
 	}
 	for _, line := range lines {
 		if strings.Contains(line, "Choose a command") && !strings.HasPrefix(line, strings.Repeat(" ", 23)+"◆") {
@@ -261,14 +263,16 @@ func TestViewCentersLogoAndMenu(t *testing.T) {
 		}
 	}
 
-	m.resize(39, 12)
-	compact := ansi.Strip(m.View().Content)
-	if !strings.Contains(compact, "vAIbe-OS") || !strings.Contains(compact, "network") {
-		t.Fatalf("expected a compact logo and the menu: %q", compact)
-	}
-	for _, line := range strings.Split(compact, "\n") {
-		if ansi.StringWidth(line) > 39 {
-			t.Fatalf("compact screen wraps: %q", line)
+	for _, size := range []struct{ width, height int }{{39, 30}, {100, 12}} {
+		m.resize(size.width, size.height)
+		compact := ansi.Strip(m.View().Content)
+		if !strings.Contains(compact, "vAIbe-OS") || !strings.Contains(compact, "network") {
+			t.Fatalf("expected a compact logo and the menu: %q", compact)
+		}
+		for _, line := range strings.Split(compact, "\n") {
+			if ansi.StringWidth(line) > size.width {
+				t.Fatalf("compact screen wraps: %q", line)
+			}
 		}
 	}
 }

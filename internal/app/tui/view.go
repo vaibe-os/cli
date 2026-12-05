@@ -12,27 +12,19 @@ import (
 
 var (
 	accent = lipgloss.NewStyle().Foreground(lipgloss.Color("#45CFBB"))
-	ai     = lipgloss.NewStyle().Foreground(lipgloss.Color("#CF9AFF"))
 	strong = lipgloss.NewStyle().Bold(true)
 )
 
-type glyph struct {
-	rows [5]string
-	ai   bool
+// Half blocks give the wordmark eight pixels of height in four terminal rows.
+// Each row splits the lettering into "v", "AI", and "be-OS" for styling.
+var logo = [...]struct{ left, highlight, right string }{
+	{"      ", " ▄▄▄  ▄▄▄▄▄", " ██                  ▄▄▄▄   ▄▄▄▄▄"},
+	{"▄▄ ▄▄ ", "██ ██   █  ", " ██▄▄▄   ▄▄▄▄       ██  ██ ██    "},
+	{"██ ██ ", "██▀██   █  ", " ██  ██ ██▄▄██ ▄▄▄▄ ██  ██  ▀▀▀█▄"},
+	{" ▀█▀  ", "██ ██ ▄▄█▄▄", " ██▄▄█▀ ▀█▄▄▄▄      ▀█▄▄█▀ ▄▄▄▄█▀"},
 }
 
-var logo = []glyph{
-	{rows: [5]string{"     ", "     ", "v   v", " v v ", "  v  "}},
-	{rows: [5]string{"  A  ", " A A ", "AAAAA", "A   A", "A   A"}, ai: true},
-	{rows: [5]string{"IIIII", "  I  ", "  I  ", "  I  ", "IIIII"}, ai: true},
-	{rows: [5]string{"b    ", "b    ", "bbbb ", "b   b", "bbbb "}},
-	{rows: [5]string{"     ", "     ", " eee ", "eeeee", " eeee"}},
-	{rows: [5]string{"   ", "   ", "---", "   ", "   "}},
-	{rows: [5]string{" OOO ", "O   O", "O   O", "O   O", " OOO "}},
-	{rows: [5]string{" SSSS", "S    ", " SSS ", "    S", "SSSS "}},
-}
-
-const logoWidth = 45
+const logoWidth = 50
 
 func (m *model) fullLogo() bool {
 	return m.width >= logoWidth && m.height >= 20
@@ -41,19 +33,12 @@ func (m *model) fullLogo() bool {
 func (m *model) header() []string {
 	var lines []string
 	if m.fullLogo() {
-		for row := range logo[0].rows {
-			parts := make([]string, 0, len(logo))
-			for _, letter := range logo {
-				style := accent
-				if letter.ai {
-					style = ai
-				}
-				parts = append(parts, style.Render(letter.rows[row]))
-			}
-			lines = append(lines, strings.Join(parts, " "))
+		for _, row := range logo {
+			lines = append(lines, row.left+accent.Render(row.highlight)+row.right)
 		}
+		lines = append(lines, "")
 	} else {
-		lines = append(lines, accent.Render("v")+ai.Render("AI")+accent.Render("be-OS"))
+		lines = append(lines, "v"+accent.Render("AI")+"be-OS")
 	}
 	return append(lines, singleLine(m.title), "")
 }
@@ -65,7 +50,7 @@ func (m *model) contentWidth() int {
 func (m *model) bodyHeight() int {
 	rows := 5
 	if m.fullLogo() {
-		rows += 4
+		rows += len(logo)
 	}
 	return max(1, m.height-rows)
 }
