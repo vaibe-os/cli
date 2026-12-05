@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -103,6 +104,34 @@ func (relay *RelayStore) RemoveOffice(ctx context.Context, name string) error {
 type RelayOffice struct {
 	Name    string `json:"name"`
 	Members int    `json:"members"`
+}
+
+// InspectRelayOffices reads the current office policy without creating or migrating relay state.
+func InspectRelayOffices(ctx context.Context, directory string) (offices []RelayOffice, restricted bool, err error) {
+	db, err := openNetworkDBReadOnly(filepath.Join(directory, "relay.db"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer db.Close()
+	var hasOffices, hasPolicy bool
+	if err := db.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE name='relay_isolations'),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE name='relay_office_policy')`).Scan(&hasOffices, &hasPolicy); err != nil {
+		return nil, false, err
+	}
+	if hasOffices {
+		offices, err = (&RelayStore{db: db}).Offices(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if hasPolicy {
+		err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM relay_office_policy)").Scan(&restricted)
+	}
+	return offices, restricted || len(offices) > 0, err
 }
 
 func (relay *RelayStore) Offices(ctx context.Context) ([]RelayOffice, error) {

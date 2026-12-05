@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/urfave/cli/v3"
 
 	"vaibe-os/cli/internal/usecase/harness"
@@ -38,6 +40,10 @@ type command struct {
 	path        []string
 	children    []*command
 	fields      []field
+	action      func(*model) tea.Cmd
+	load        func(context.Context) (taskMenuContent, error)
+	heading     string
+	confirm     string
 }
 
 var arguments = regexp.MustCompile(`\[[^ ]+\]|[^ ]+`)

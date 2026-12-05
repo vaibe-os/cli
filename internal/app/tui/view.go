@@ -63,9 +63,21 @@ func (m *model) View() tea.View {
 	switch m.page {
 	case menuPage:
 		frame := m.frame()
-		body = trail(frame.group.path[1:])
-		body = append(body, active("Choose a command"), rail(""))
-		for i, child := range frame.group.children {
+		title := frame.group.heading
+		if title == "" {
+			body = trail(frame.group.path[1:])
+			title = "Choose a command"
+		}
+		body = append(body, active(title), rail(""))
+		for i, note := range frame.content.notes {
+			if len(frame.entries()) == 0 && frame.cursor == i {
+				anchor = len(body)
+			}
+			for _, line := range strings.Split(ansi.Wrap(singleLine(note), m.contentWidth(), ""), "\n") {
+				body = append(body, rail(line))
+			}
+		}
+		for i, child := range frame.entries() {
 			if i == frame.cursor {
 				anchor = len(body)
 			}
@@ -75,11 +87,27 @@ func (m *model) View() tea.View {
 		if len(m.menu) == 1 {
 			keys = "↑↓ Choose   Enter Continue   ? Help"
 		}
+		if frame.group.heading != "" {
+			keys = "↑↓ Choose   Enter Continue"
+			if len(m.menu) > 1 {
+				keys += "   Esc Back"
+			}
+		}
+		if frame.group.load != nil {
+			keys += "   r Refresh"
+			if frame.loading {
+				body = append(body, rail("Loading…"))
+			}
+		}
 	case fieldPage:
-		body = trail(m.command.path[1:])
-		for index, f := range m.command.fields[:m.field] {
-			if f.required && m.values[index].set && !f.secret {
-				body = append(body, rail(f.label+"  "+singleLine(m.values[index].text)))
+		if m.command.action != nil {
+			body = []string{rail(m.command.name)}
+		} else {
+			body = trail(m.command.path[1:])
+			for index, f := range m.command.fields[:m.field] {
+				if f.required && m.values[index].set && !f.secret {
+					body = append(body, rail(f.label+"  "+singleLine(m.values[index].text)))
+				}
 			}
 		}
 		f := m.command.fields[m.field]
@@ -149,7 +177,7 @@ func (m *model) View() tea.View {
 				body = append(body, choice(m.cursor == i+1, mark+option, ""))
 			}
 			if f.name == "package" {
-				body = append(body, choice(anchor == len(body), "Add source", ""))
+				body = append(body, choice(anchor == len(body), "Enter a package source", ""))
 			}
 			keys = "↑↓ Choose   Space Toggle   Enter Select   Esc Back"
 		case f.kind == boolFlag:
@@ -168,11 +196,21 @@ func (m *model) View() tea.View {
 		default:
 			anchor = len(body)
 			body = append(body, rail(m.line.View()))
-			if !f.required {
+			if !f.required && m.command.action == nil {
 				keys = "Enter Set value   Esc Back   Ctrl+U Use default"
 			}
 		}
 	case reviewPage:
+		if m.command.action != nil {
+			body = []string{active(m.command.name), rail("")}
+			for _, line := range strings.Split(ansi.Wrap(m.command.confirm, m.contentWidth(), ""), "\n") {
+				body = append(body, rail(line))
+			}
+			anchor = len(body) + m.cursor
+			body = append(body, choice(m.cursor == 0, "Cancel", ""), choice(m.cursor == 1, "Remove", ""))
+			keys = "↑↓ Choose   Enter Confirm   Esc Back"
+			break
+		}
 		body = trail(m.command.path[1:])
 		body = append(body, active("Parameters"), rail(""))
 		anchor = len(body) + m.cursor
@@ -200,6 +238,10 @@ func (m *model) View() tea.View {
 		}
 		keys = "↑↓ Choose   Enter Open   Esc Back   ? Help"
 	case outputPage:
+		if m.taskRun != nil {
+			body, keys = m.taskResultView()
+			break
+		}
 		path := m.frame().group.path
 		if m.helpFrom == nil || *m.helpFrom == reviewPage {
 			path = m.command.path
@@ -275,7 +317,7 @@ func rail(line string) string {
 
 func (m *model) commandChoice(selected bool, parent, item *command) []string {
 	label := item.name
-	if len(item.path) > len(parent.path)+1 {
+	if parent.heading == "" && len(item.path) > len(parent.path)+1 {
 		label = strings.Join(item.path[len(parent.path):], " ")
 	}
 	if ansi.StringWidth(label+"  ·  "+item.usage) <= m.contentWidth() || item.usage == "" {
@@ -286,6 +328,42 @@ func (m *model) commandChoice(selected bool, parent, item *command) []string {
 		lines = append(lines, rail("  "+line))
 	}
 	return lines
+}
+
+func (m *model) taskResultView() ([]string, string) {
+	run := m.taskRun
+	body := []string{active(run.label + "  ·  " + m.status), rail("")}
+	if len(run.steps) > 1 {
+		var progress []string
+		for i, step := range run.steps {
+			switch {
+			case i < run.next:
+				progress = append(progress, "✓ "+step.label)
+			case i == run.next:
+				progress = append(progress, "› "+step.label)
+			}
+		}
+		body = append(body, rail(strings.Join(progress, "   ")))
+	}
+	for _, line := range strings.Split(m.output.View(), "\n") {
+		body = append(body, rail(line))
+	}
+	if m.cancel != nil {
+		return body, "↑↓ Scroll   Ctrl+C Cancel"
+	}
+	keys := "↑↓ Scroll   Esc Back"
+	switch {
+	case run.next < len(run.steps):
+		keys += "   r Retry"
+		if m.canChangeListen() {
+			keys += "   a Change address"
+		}
+	case m.taskLink() != "":
+		keys += "   c Copy link   Enter Done"
+	default:
+		keys += "   Enter Done"
+	}
+	return body, keys
 }
 
 func choice(selected bool, label, detail string) string {

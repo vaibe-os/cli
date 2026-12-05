@@ -148,6 +148,9 @@ func validTeamRequest(input teamRequest) bool {
 }
 
 func (instance *runtime) teamAction(ctx context.Context, actor entity.TeamDevice, input teamRequest) (any, error) {
+	if input.Action == "peers" {
+		return instance.peerViews(), nil
+	}
 	if err := instance.store.Expire(ctx, time.Now()); err != nil {
 		return nil, err
 	}
@@ -156,8 +159,6 @@ func (instance *runtime) teamAction(ctx context.Context, actor entity.TeamDevice
 		return map[string]any{"id": instance.service.ID, "team_device": actor}, nil
 	case "members":
 		return instance.store.TeamMembers(ctx, false)
-	case "peers":
-		return instance.peerViews(), nil
 	case "inbox", "outbox":
 		direction := "in"
 		if input.Action == "outbox" {

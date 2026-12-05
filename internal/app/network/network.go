@@ -213,6 +213,12 @@ func openRuntime() (*runtime, error) {
 }
 
 func openRuntimeAt(root string) (*runtime, error) {
+	return openRuntimeWithAccess(root, repository.OpenNetworkStore, repository.ReadLegacyNetworkState)
+}
+
+type stateReader func(path, kind, legacy string, target any) error
+
+func openRuntimeWithAccess(root string, openStore func(string) (*repository.NetworkStore, error), readState stateReader) (*runtime, error) {
 	config, err := (repository.Instances{}).Network(root)
 	if err != nil {
 		return nil, err
@@ -221,7 +227,7 @@ func openRuntimeAt(root string) (*runtime, error) {
 		return nil, errors.New("network is not initialized; run vaibe network init")
 	}
 	dir := filepath.Join(root, repository.NetworkDirectory)
-	identity, err := readIdentity(filepath.Join(dir, "identity.yaml"))
+	identity, err := readIdentityState(filepath.Join(dir, "identity.yaml"), readState)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +288,7 @@ func openRuntimeAt(root string) (*runtime, error) {
 			return nil, fmt.Errorf("peer %s requires either endpoint or via_relay with a relay_url", id)
 		}
 	}
-	store, err := repository.OpenNetworkStore(dir)
+	store, err := openStore(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -343,8 +349,12 @@ func privateDirectory(dir string) error {
 }
 
 func readIdentity(filename string) (driver.Identity, error) {
+	return readIdentityState(filename, repository.ReadLegacyNetworkState)
+}
+
+func readIdentityState(filename string, readState stateReader) (driver.Identity, error) {
 	var identity driver.Identity
-	err := repository.ReadLegacyNetworkState(filename, "NetworkIdentity", strings.TrimSuffix(filename, ".yaml")+".json", &identity)
+	err := readState(filename, "NetworkIdentity", strings.TrimSuffix(filename, ".yaml")+".json", &identity)
 	return identity, err
 }
 

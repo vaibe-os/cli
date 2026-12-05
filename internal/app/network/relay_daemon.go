@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/urfave/cli/v3"
 
@@ -89,18 +88,29 @@ func RelayStatus(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	state, err := loadRelay(dir)
+	state, err := relayStatus(ctx, dir, repository.ReadLegacyNetworkState)
+	if err != nil {
+		return err
+	}
+	return writeJSON(cmd.Writer, state)
+}
+
+type RelayState struct {
+	relayConfig
+	Initialized bool `json:"initialized"`
+	Running     bool `json:"running"`
+}
+
+func InspectRelay(ctx context.Context, dir string) (RelayState, error) {
+	return relayStatus(ctx, dir, repository.InspectNetworkState)
+}
+
+func relayStatus(ctx context.Context, dir string, readState stateReader) (RelayState, error) {
+	state, err := readRelay(dir, readState)
 	initialized := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return RelayState{}, err
 	}
-	err = controlDaemon(ctx, filepath.Join(dir, "process.yaml"), "GET")
-	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
-		return err
-	}
-	return writeJSON(cmd.Writer, struct {
-		relayConfig
-		Initialized bool `json:"initialized"`
-		Running     bool `json:"running"`
-	}{relayConfig: state, Initialized: initialized, Running: err == nil})
+	running, err := daemonRunning(ctx, filepath.Join(dir, "process.yaml"))
+	return RelayState{relayConfig: state, Initialized: initialized, Running: running}, err
 }

@@ -103,6 +103,10 @@ func launchDaemon(ctx context.Context, cmd *cli.Command, workdir, path, logPath,
 		return err
 	}
 	defer log.Close()
+	logStart, err := log.Stat()
+	if err != nil {
+		return err
+	}
 
 	child := exec.Command(executable, args...)
 	child.Dir = workdir
@@ -124,7 +128,11 @@ func launchDaemon(ctx context.Context, cmd *cli.Command, workdir, path, logPath,
 		}
 		select {
 		case err := <-done:
-			return fmt.Errorf("process failed to start; see %s: %v", logPath, err)
+			failure := fmt.Errorf("process failed to start; see %s: %v", logPath, err)
+			if listenAddressInUse(logPath, logStart.Size()) {
+				return &ListenAddressInUseError{err: failure}
+			}
+			return failure
 		case <-timeout.Done():
 			_ = child.Process.Kill()
 			<-done
@@ -132,6 +140,33 @@ func launchDaemon(ctx context.Context, cmd *cli.Command, workdir, path, logPath,
 		case <-ticker.C:
 		}
 	}
+}
+
+// ListenAddressInUseError identifies a port conflict reported by the background process.
+type ListenAddressInUseError struct{ err error }
+
+func (e *ListenAddressInUseError) Error() string { return e.err.Error() }
+func (e *ListenAddressInUseError) Unwrap() error { return e.err }
+
+func listenAddressInUse(path string, offset int64) bool {
+	log, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer log.Close()
+	st, err := log.Stat()
+	if err != nil || st.Size() <= offset {
+		return false
+	}
+	const logTail = 8 << 10
+	offset = max(offset, st.Size()-logTail)
+	detail, err := io.ReadAll(io.NewSectionReader(log, offset, st.Size()-offset))
+	if err != nil {
+		return false
+	}
+	diagnostic := strings.ToLower(string(detail))
+	return strings.Contains(diagnostic, "address already in use") ||
+		strings.Contains(diagnostic, "only one usage of each socket address")
 }
 
 func runDaemon(ctx context.Context, path string, run func(context.Context, func() error) error) error {

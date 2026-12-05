@@ -24,8 +24,17 @@ const (
 )
 
 type menuFrame struct {
-	group  *command
-	cursor int
+	group   *command
+	cursor  int
+	loading bool
+	content taskMenuContent
+}
+
+func (frame *menuFrame) entries() []*command {
+	if frame.group.load != nil {
+		return frame.content.entries
+	}
+	return frame.group.children
 }
 
 type outputTick struct{ transcript *transcript }
@@ -36,6 +45,7 @@ type model struct {
 	directory     string
 	title         string
 	menu          []menuFrame
+	menuRequest   int
 	page          page
 	width         int
 	height        int
@@ -66,6 +76,7 @@ type model struct {
 	cancel   context.CancelFunc
 	done     <-chan struct{}
 	helpFrom *page
+	taskRun  *taskRun
 }
 
 func newModel(ctx context.Context, tree *command, title string, newCLI func() *cli.Command) *model {
@@ -90,13 +101,29 @@ func (m *model) resize(width, height int) {
 	m.multi.SetWidth(max(1, m.contentWidth()-2))
 	m.multi.SetHeight(max(1, min(8, m.bodyHeight()-6)))
 	m.output.SetWidth(m.contentWidth())
-	m.output.SetHeight(max(1, m.bodyHeight()-2))
+	m.setOutputHeight()
+}
+
+func (m *model) setOutputHeight() {
+	padding := 2
+	if m.taskRun != nil && len(m.taskRun.steps) > 1 {
+		padding++
+	}
+	m.output.SetHeight(max(1, m.bodyHeight()-padding))
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch event := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.resize(event.Width, event.Height)
+	case taskMenuLoaded:
+		if frame := m.frame(); m.page == menuPage && frame.loading && event.request == m.menuRequest {
+			frame.loading, frame.content = false, event.menu
+			if event.err != nil {
+				frame.content.notes = append(frame.content.notes, event.err.Error())
+			}
+			frame.cursor = min(frame.cursor, max(0, frame.optionCount()-1))
+		}
 	case optionsLoaded:
 		if m.page == fieldPage && event.request == m.optionRequest {
 			m.options, m.loadingOptions, m.cursor = event.options, false, 0
@@ -114,6 +141,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshOutput()
 		m.stopAndWait()
 		m.cancel, m.done = nil, nil
+		if m.taskRun != nil {
+			return m, m.finishTaskStep(event)
+		}
 		switch {
 		case event.cancelled:
 			m.status = "Cancelled"
@@ -209,25 +239,32 @@ func move(cursor, count int, key string) int {
 
 func (m *model) menuKey(key string) tea.Cmd {
 	frame := m.frame()
+	entries := frame.entries()
 	switch key {
 	case "esc":
 		if len(m.menu) == 1 {
 			return tea.Quit
 		}
 		m.menu = m.menu[:len(m.menu)-1]
+		return m.loadTaskMenu(m.frame().group)
 	case "?":
-		if len(frame.group.children) > 0 {
-			return m.help(frame.group.children[frame.cursor].path)
+		if len(entries) > 0 && len(entries[frame.cursor].path) > 0 && frame.group.heading == "" {
+			return m.help(entries[frame.cursor].path)
 		}
 		return nil
+	case "r":
+		return m.loadTaskMenu(frame.group)
 	case "enter", "right":
-		if len(frame.group.children) == 0 {
+		if len(entries) == 0 {
 			return nil
 		}
-		selected := frame.group.children[frame.cursor]
-		if len(selected.children) > 0 {
+		selected := entries[frame.cursor]
+		if len(selected.children) > 0 || selected.load != nil {
 			m.menu = append(m.menu, menuFrame{group: selected})
-			return nil
+			return m.loadTaskMenu(selected)
+		}
+		if selected.action != nil {
+			return m.openTask(selected)
 		}
 		m.command, m.values = selected, make([]value, len(selected.fields))
 		m.problem, m.editing = "", false
@@ -236,9 +273,18 @@ func (m *model) menuKey(key string) tea.Cmd {
 		}
 		return m.nextQuestion(0)
 	default:
-		frame.cursor = move(frame.cursor, len(frame.group.children), key)
+		if count := frame.optionCount(); count > 0 {
+			frame.cursor = move(frame.cursor, count, key)
+		}
 	}
 	return nil
+}
+
+func (frame *menuFrame) optionCount() int {
+	if entries := frame.entries(); len(entries) > 0 {
+		return len(entries)
+	}
+	return len(frame.content.notes)
 }
 
 func (m *model) nextQuestion(start int) tea.Cmd {
@@ -247,6 +293,9 @@ func (m *model) nextQuestion(start int) tea.Cmd {
 		if (f.required || f.prompt || f.kind == listFlag) && m.command.visible(index, m.values) {
 			return m.openField(index, false)
 		}
+	}
+	if m.command.action != nil && m.command.confirm == "" {
+		return m.command.action(m)
 	}
 	m.page, m.cursor = reviewPage, 0
 	return nil
@@ -338,6 +387,10 @@ func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 		return m.completeField(f, value{})
 	case key == "enter" && f.kind != stdin || key == "ctrl+d" && f.kind == stdin:
 		v := m.currentValue()
+		if m.command.action != nil {
+			v.text = strings.TrimSpace(v.text)
+			v.set = v.text != ""
+		}
 		if f.required && (!v.set || v.text == "") {
 			m.problem = f.label + " is required"
 			return nil
@@ -383,6 +436,10 @@ func (m *model) completeField(f field, v value) tea.Cmd {
 
 func (m *model) backFromField() tea.Cmd {
 	m.problem = ""
+	if m.taskRun != nil && m.taskRun.editAddress {
+		m.taskRun.editAddress, m.page = false, outputPage
+		return nil
+	}
 	if m.editing {
 		m.page, m.cursor = reviewPage, 0
 		return nil
@@ -491,6 +548,20 @@ func (m *model) reviewFields() []int {
 }
 
 func (m *model) reviewKey(key string) tea.Cmd {
+	if m.command.action != nil {
+		switch key {
+		case "esc":
+			m.page = menuPage
+		case "enter":
+			if m.cursor == 1 {
+				return m.command.action(m)
+			}
+			m.page = menuPage
+		default:
+			m.cursor = move(m.cursor, 2, key)
+		}
+		return nil
+	}
 	fields := m.reviewFields()
 	switch key {
 	case "esc":
@@ -520,6 +591,9 @@ func (m *model) help(path []string) tea.Cmd {
 }
 
 func (m *model) outputKey(event tea.KeyPressMsg) tea.Cmd {
+	if m.taskRun != nil {
+		return m.taskOutputKey(event)
+	}
 	if m.cancel == nil {
 		switch event.String() {
 		case "esc":
@@ -559,6 +633,7 @@ func (m *model) run(args []string, input string) tea.Cmd {
 	result := make(chan finished, 1)
 	m.page, m.status, m.log, m.cancel, m.done = outputPage, "Running…", log, cancel, done
 	m.revision = 0
+	m.setOutputHeight()
 	m.output.SetContent("")
 	m.output.GotoTop()
 	go func() {

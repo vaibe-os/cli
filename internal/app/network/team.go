@@ -283,8 +283,13 @@ func teamClient() (*teamClientConfig, error) {
 }
 
 func teamClientAt(root string) (*teamClientConfig, error) {
+	return readTeamClient(root, repository.ReadLegacyNetworkState)
+}
+
+func readTeamClient(root string, readState stateReader) (*teamClientConfig, error) {
 	var client teamClientConfig
-	err := teamRead(teamFile(root, "client"), &client)
+	path := teamFile(root, "client")
+	err := readState(path, teamStateKind(&client), strings.TrimSuffix(path, ".yaml")+".json", &client)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

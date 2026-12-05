@@ -26,18 +26,8 @@ func ReadNetworkState(path, kind string, output any) error {
 }
 
 func ReadLegacyNetworkState(path, kind, legacy string, output any) error {
-	err := ReadNetworkState(path, kind, output)
-	if !errors.Is(err, os.ErrNotExist) || legacy == "" {
-		return err
-	}
-	data, err := readRegularNetworkFile(legacy)
-	if errors.Is(err, os.ErrNotExist) {
-		return ReadNetworkState(path, kind, output)
-	}
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, output); err != nil {
+	usedLegacy, err := readNetworkStateWithFallback(path, kind, legacy, output)
+	if err != nil || !usedLegacy {
 		return err
 	}
 	if err := writeNetworkState(path, kind, output, true); errors.Is(err, os.ErrExist) {
@@ -51,6 +41,27 @@ func ReadLegacyNetworkState(path, kind, legacy string, output any) error {
 		return err
 	}
 	return nil
+}
+
+// InspectNetworkState accepts legacy state without rewriting it.
+func InspectNetworkState(path, kind, legacy string, output any) error {
+	_, err := readNetworkStateWithFallback(path, kind, legacy, output)
+	return err
+}
+
+func readNetworkStateWithFallback(path, kind, legacy string, output any) (bool, error) {
+	err := ReadNetworkState(path, kind, output)
+	if !errors.Is(err, os.ErrNotExist) || legacy == "" {
+		return false, err
+	}
+	data, err := readRegularNetworkFile(legacy)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, ReadNetworkState(path, kind, output)
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal(data, output)
 }
 
 func readRegularNetworkFile(path string) ([]byte, error) {

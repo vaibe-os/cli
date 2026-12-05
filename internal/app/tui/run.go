@@ -34,7 +34,7 @@ func Main(ctx context.Context, cmd *cli.Command, newCLI func() *cli.Command) err
 			return nil, "", err
 		}
 		menu, title := workspaceMenu(tree, directory, relayOverride)
-		return menu, clean(title), nil
+		return setupMenu(menu, directory, relayOverride), clean(title), nil
 	}
 	relayOverride := cmd.String("state-dir")
 	if cmd.IsSet("state-dir") && relayOverride == "" {
@@ -60,6 +60,7 @@ func Main(ctx context.Context, cmd *cli.Command, newCLI func() *cli.Command) err
 type finished struct {
 	code      int
 	cancelled bool
+	err       error
 }
 
 func execute(ctx context.Context, app *cli.Command, args []string, input string, output io.Writer) finished {
@@ -78,9 +79,9 @@ func execute(ctx context.Context, app *cli.Command, args []string, input string,
 	}
 	var coded cli.ExitCoder
 	if errors.As(err, &coded) {
-		return finished{code: coded.ExitCode()}
+		return finished{code: coded.ExitCode(), err: err}
 	}
-	return finished{code: 1}
+	return finished{code: 1, err: err}
 }
 
 const outputLimit = 2 << 20

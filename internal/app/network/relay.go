@@ -108,8 +108,12 @@ func ignoreRelayState(dir string) error {
 }
 
 func loadRelay(dir string) (relayConfig, error) {
+	return readRelay(dir, repository.ReadLegacyNetworkState)
+}
+
+func readRelay(dir string, readState stateReader) (relayConfig, error) {
 	var state relayConfig
-	if err := repository.ReadLegacyNetworkState(filepath.Join(dir, "relay.yaml"), "Relay", filepath.Join(dir, "coordinator.json"), &state); err != nil {
+	if err := readState(filepath.Join(dir, "relay.yaml"), "Relay", filepath.Join(dir, "coordinator.json"), &state); err != nil {
 		return state, err
 	}
 	endpoint, err := driver.Endpoint(state.Endpoint)
@@ -221,15 +225,11 @@ func RelayJoin(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 1 {
 		return errors.New("usage: vaibe network join <invitation>")
 	}
-	var invite relayLink
-	if err := readLink(cmd.Args().First(), "relay", "invite", &invite); err != nil {
+	invite, err := decodeRelayInvite(cmd.Args().First())
+	if err != nil {
 		return err
 	}
-	origin, err := driver.Endpoint(invite.Endpoint)
-	if err != nil || origin != invite.Endpoint || !driver.ValidID(invite.ID) || !driver.ValidFingerprint(invite.Fingerprint) ||
-		!validToken(invite.Token) || !invite.Expires.After(time.Now()) {
-		return errors.New("invalid or expired relay invitation")
-	}
+	origin := invite.Endpoint
 	instance, err := openRuntime()
 	if err != nil {
 		return err
@@ -441,6 +441,19 @@ func printLink(out io.Writer, host, key string, payload any) error {
 	link := url.URL{Scheme: "vaibe", Host: host, RawQuery: url.Values{key: {base64.RawURLEncoding.EncodeToString(data)}}.Encode()}
 	_, err = fmt.Fprintln(out, link.String())
 	return err
+}
+
+func decodeRelayInvite(link string) (relayLink, error) {
+	var invite relayLink
+	if err := readLink(link, "relay", "invite", &invite); err != nil {
+		return invite, err
+	}
+	origin, err := driver.Endpoint(invite.Endpoint)
+	if err != nil || origin != invite.Endpoint || !driver.ValidID(invite.ID) || !driver.ValidFingerprint(invite.Fingerprint) ||
+		!validToken(invite.Token) || !invite.Expires.After(time.Now()) {
+		return invite, errors.New("invalid or expired relay invitation")
+	}
+	return invite, nil
 }
 
 func readLink(link, host, key string, payload any) error {

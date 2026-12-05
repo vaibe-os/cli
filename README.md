@@ -59,21 +59,22 @@ make test
 vaibe tui
 ```
 
-In an instance, the menu shows instance commands. In a relay directory, it
-shows relay commands. In other directories, choose **instance new** or
-**relay init** to open the corresponding wizard. Use
-`vaibe tui --state-dir <dir>` for a relay that uses a custom state directory.
+In an ordinary directory, choose **Create an instance** or **Set up a relay**.
+The instance wizard lets you choose harnesses and packages during setup.
 
-Use the arrow keys to choose a command and **Enter** to continue. The instance
-wizard lets you choose harnesses and packages before running `instance new`.
-Other commands offer choices from the current workspace, including harnesses,
-relay offices, peers, team members, and inbox messages. The package installer
-offers official packages and accepts custom sources.
-Use **Esc** to go back and **Ctrl+C** to cancel a running command. Press **q**
-or **й** outside text fields to quit. Terminals that report physical keys
-also support the same key in other layouts. For
-`message send` or `message decide`, setting `--file` to `-` opens a JSON editor.
-Press **Ctrl+D** to finish editing and return to the parameters.
+In an instance, choose **Network**, **Harnesses**, or **Packages**. Connect
+instances with an invitation link, manage the AI tools used by the workspace,
+or install packages from the catalog, a Git URL, or a local directory.
+
+In a relay directory, choose **Relay status**, **Invitations**, or **Offices**.
+Use `vaibe tui --state-dir <dir>` for a relay with a custom state directory.
+The instance and relay menus also have **Advanced** for their CLI commands
+and flags.
+
+Use the arrow keys to choose an action and **Enter** to continue. Use **Esc**
+to go back and **Ctrl+C** to cancel a running operation. Press **q** or **й**
+outside text fields to quit. Terminals that report physical keys also support
+the same key in other layouts.
 
 ## Create an instance
 

@@ -71,6 +71,22 @@ func OpenNetworkStore(directory string) (*NetworkStore, error) {
 
 func (store *NetworkStore) Close() error { return store.db.Close() }
 
+func InspectNetworkStore(directory string) (*NetworkStore, error) {
+	db, err := openNetworkDBReadOnly(filepath.Join(directory, "messages.db"))
+	if err != nil {
+		return nil, err
+	}
+	return &NetworkStore{db: db}, nil
+}
+
+func openNetworkDBReadOnly(filename string) (*sql.DB, error) {
+	if _, err := os.Stat(filename); err != nil {
+		return nil, err
+	}
+	location := url.URL{Scheme: "file", Path: filepath.ToSlash(filename), RawQuery: "mode=ro&_pragma=busy_timeout(500)"}
+	return sql.Open("sqlite", location.String())
+}
+
 func (store *NetworkStore) ReplaceRelayPeers(ctx context.Context, relayID string, peers []entity.RelayPeer) error {
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {

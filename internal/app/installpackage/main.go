@@ -3,7 +3,6 @@ package installpackage
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 
@@ -27,7 +26,16 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	if err := harness.InstallIfEnabled(start); err != nil {
-		return fmt.Errorf("package installation succeeded, but harness installation failed: %w", err)
+		return &HarnessInstallError{Err: err}
 	}
 	return nil
 }
+
+// HarnessInstallError reports a generation failure after dependencies have been installed.
+type HarnessInstallError struct{ Err error }
+
+func (e *HarnessInstallError) Error() string {
+	return "package installation succeeded, but harness installation failed: " + e.Err.Error()
+}
+
+func (e *HarnessInstallError) Unwrap() error { return e.Err }
