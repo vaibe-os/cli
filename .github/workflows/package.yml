@@ -111,7 +111,7 @@ jobs:
           DEB_VERSION: ${{ needs.version.outputs.deb_version }}
         run: |
           set -euo pipefail
-          sh packaging/linux.sh build/vaibe "$DEB_VERSION" "dist/$PACKAGE_FILE"
+          sh scripts/package.sh deb build/vaibe "$DEB_VERSION" "dist/$PACKAGE_FILE"
           dpkg-deb --extract "dist/$PACKAGE_FILE" build/installed
           cmp LICENSE build/installed/usr/share/doc/vaibe/copyright
           [[ "$(build/installed/usr/bin/vaibe --version)" == "vaibe version $VAIBE_VERSION" ]]
@@ -123,11 +123,7 @@ jobs:
           PKG_VERSION: ${{ needs.version.outputs.pkg_version }}
         run: |
           set -euo pipefail
-          mkdir -p build/root/usr/local/bin build/root/usr/local/share/doc/vaibe
-          install -m 0644 LICENSE build/root/usr/local/share/doc/vaibe/LICENSE
-          install -m 0755 build/vaibe build/root/usr/local/bin/vaibe
-          pkgbuild --root build/root --ownership recommended --identifier org.vaibe-os.cli \
-            --version "$PKG_VERSION" --install-location / "dist/$PACKAGE_FILE"
+          sh scripts/package.sh pkg build/vaibe "$PKG_VERSION" "dist/$PACKAGE_FILE"
           sudo installer -pkg "dist/$PACKAGE_FILE" -target /
           cmp LICENSE /usr/local/share/doc/vaibe/LICENSE
           [[ "$(/usr/local/bin/vaibe --version)" == "vaibe version $VAIBE_VERSION" ]]
@@ -136,7 +132,7 @@ jobs:
         if: matrix.os == 'windows'
         shell: pwsh
         run: |
-          Compress-Archive -LiteralPath build/vaibe.exe, packaging/install.ps1, LICENSE -DestinationPath "dist/$env:PACKAGE_FILE"
+          ./scripts/package.ps1 -Binary build/vaibe.exe -Output "dist/$env:PACKAGE_FILE"
           Expand-Archive -LiteralPath "dist/$env:PACKAGE_FILE" -DestinationPath build/unpacked
           if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash build/unpacked/LICENSE).Hash) {
             throw 'The Windows package license differs from the repository license.'

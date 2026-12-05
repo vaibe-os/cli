@@ -10,13 +10,13 @@ Supports Debian or Ubuntu amd64 and macOS Apple Silicon.
 
 ```sh
 # Latest stable release
-curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash
 
 # Install a specific release
-curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash -s -- --revision v0.9.0
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision v0.9.0
 
 # Install the current build of a branch
-curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/install.sh | bash -s -- --revision main
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision main
 ```
 
 ### Windows x64
@@ -25,17 +25,16 @@ Run in PowerShell.
 
 ```powershell
 # Latest stable release
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1)))
 
 # Install a specific release
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1))) -Revision v0.9.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision v0.9.0
 
 # Install the current build of a branch
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/install.ps1))) -Revision main
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision main
 ```
 
-Open a new terminal on Windows after installing. Run `vaibe --version` to
-check the installed version.
+Run `vaibe --version` to check the installed version.
 
 ### Manual downloads
 

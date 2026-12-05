@@ -1,8 +1,48 @@
 [CmdletBinding()]
-param([ValidateNotNullOrEmpty()][string] $Revision)
+param(
+    [ValidateNotNullOrEmpty()][string] $Revision,
+    [string] $InstallDirectory = (Join-Path $env:LOCALAPPDATA 'vAIbe OS\bin'),
+    [switch] $SkipPath
+)
 
 $ErrorActionPreference = 'Stop'
 $repository = 'vaibe-os/cli'
+
+function Install-VaibeBinary([string] $Source) {
+    $directory = [IO.Path]::GetFullPath($InstallDirectory)
+    $destination = Join-Path $directory 'vaibe.exe'
+
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+        throw 'Extract install.ps1 and vaibe.exe into the same directory before running the installer.'
+    }
+
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    if (-not [string]::Equals($source, $destination, [StringComparison]::OrdinalIgnoreCase)) {
+        Copy-Item -LiteralPath $source -Destination $destination -Force
+    }
+
+    if (-not $SkipPath) {
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $segments = @($userPath -split ';' | Where-Object { $_ })
+        if ($segments -notcontains $directory) {
+            [Environment]::SetEnvironmentVariable('Path', (($segments + $directory) -join ';'), 'User')
+        }
+        if (($env:Path -split ';') -notcontains $directory) {
+            $env:Path += ";$directory"
+        }
+    }
+
+    Write-Output "Installed vaibe at $destination"
+}
+
+# The same installer is included in the ZIP for offline installation.
+if (-not $Revision -and $PSScriptRoot) {
+    $bundled = Join-Path $PSScriptRoot 'vaibe.exe'
+    if (Test-Path -LiteralPath $bundled -PathType Leaf) {
+        Install-VaibeBinary $bundled
+        return
+    }
+}
 
 function Get-BranchSha([string] $Branch) {
     $headers = @{ 'Cache-Control' = 'no-cache' }
@@ -56,12 +96,7 @@ try {
     }
 
     Expand-Archive -LiteralPath $archive -DestinationPath $directory
-    $installer = Join-Path $directory 'install.ps1'
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer
-    if ($LASTEXITCODE -ne 0) {
-        throw 'vaibe installation failed.'
-    }
-    Write-Output 'Open a new terminal and run vaibe --version.'
+    Install-VaibeBinary (Join-Path $directory 'vaibe.exe')
 }
 finally {
     Remove-Item -LiteralPath $directory -Recurse -Force

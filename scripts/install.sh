@@ -55,12 +55,12 @@ install_vaibe() {
   local -a install
 
   if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
-    printf 'Usage: bash install.sh [--revision <tag-or-branch>]\n'
+    printf 'Usage: bash scripts/install.sh [--revision <tag-or-branch>]\n'
     return
   elif [[ $# -eq 2 && "$1" == --revision && -n "$2" ]]; then
     revision=$2
   elif [[ $# -ne 0 ]]; then
-    printf 'Usage: bash install.sh [--revision <tag-or-branch>]\n' >&2
+    printf 'Usage: bash scripts/install.sh [--revision <tag-or-branch>]\n' >&2
     return 2
   fi
 
