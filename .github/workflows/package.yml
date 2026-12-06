@@ -15,55 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  version:
-    runs-on: ubuntu-latest
-    outputs:
-      channel: ${{ steps.version.outputs.channel }}
-      version: ${{ steps.version.outputs.version }}
-      deb_version: ${{ steps.version.outputs.deb_version }}
-      pkg_version: ${{ steps.version.outputs.pkg_version }}
-    steps:
-      - id: version
-        name: Resolve package versions
-        shell: bash
-        run: |
-          set -euo pipefail
-          semver='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
-          build="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
-          short_sha="${GITHUB_SHA:0:12}"
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            channel=main
-            version="main+${short_sha}"
-            deb_version="0.0.0~main+$build"
-            pkg_version=0.0.0
-          elif [[ "$GITHUB_REF" =~ ^refs/heads/dev-v($semver)$ ]]; then
-            pkg_version="${BASH_REMATCH[1]}"
-            channel="dev-v$pkg_version"
-            version="v$pkg_version-dev+$short_sha"
-            deb_version="$pkg_version~dev+$build"
-          elif [[ "$GITHUB_REF" =~ ^refs/tags/v($semver)$ ]]; then
-            pkg_version="${BASH_REMATCH[1]}"
-            channel="v$pkg_version"
-            version="$channel"
-            deb_version="$pkg_version"
-          elif [[ "$GITHUB_REF" == refs/heads/* ]]; then
-            channel=
-            version="branch+${short_sha}"
-            deb_version="0.0.0~branch+$build"
-            pkg_version=0.0.0
-          else
-            echo "Unsupported package ref: $GITHUB_REF" >&2
-            exit 1
-          fi
-          {
-            echo "channel=$channel"
-            echo "version=$version"
-            echo "deb_version=$deb_version"
-            echo "pkg_version=$pkg_version"
-          } >> "$GITHUB_OUTPUT"
-
   build:
-    needs: version
     strategy:
       matrix:
         include:
@@ -81,7 +33,6 @@ jobs:
             file: vaibe-windows-amd64.zip
     runs-on: ${{ matrix.runner }}
     env:
-      VAIBE_VERSION: ${{ needs.version.outputs.version }}
       PACKAGE_FILE: ${{ matrix.file }}
       CGO_ENABLED: '0'
       GOOS: ${{ matrix.os }}
@@ -94,6 +45,38 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+      - name: Resolve package versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          semver='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          build="${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          short_sha="${GITHUB_SHA:0:12}"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            version="main+${short_sha}"
+            deb_version="0.0.0~main+$build"
+            pkg_version=0.0.0
+          elif [[ "$GITHUB_REF" =~ ^refs/heads/dev-v($semver)$ ]]; then
+            pkg_version="${BASH_REMATCH[1]}"
+            version="v$pkg_version-dev+$short_sha"
+            deb_version="$pkg_version~dev+$build"
+          elif [[ "$GITHUB_REF" =~ ^refs/tags/v($semver)$ ]]; then
+            pkg_version="${BASH_REMATCH[1]}"
+            version="v$pkg_version"
+            deb_version="$pkg_version"
+          elif [[ "$GITHUB_REF" == refs/heads/* ]]; then
+            version="branch+${short_sha}"
+            deb_version="0.0.0~branch+$build"
+            pkg_version=0.0.0
+          else
+            echo "Unsupported package ref: $GITHUB_REF" >&2
+            exit 1
+          fi
+          {
+            echo "VAIBE_VERSION=$version"
+            echo "DEB_VERSION=$deb_version"
+            echo "PKG_VERSION=$pkg_version"
+          } >> "$GITHUB_ENV"
       - name: Build and verify binary
         shell: bash
         run: |
@@ -107,8 +90,6 @@ jobs:
       - name: Build and verify Debian package
         if: matrix.os == 'linux'
         shell: bash
-        env:
-          DEB_VERSION: ${{ needs.version.outputs.deb_version }}
         run: |
           set -euo pipefail
           sh scripts/package.sh deb build/vaibe "$DEB_VERSION" "dist/$PACKAGE_FILE"
@@ -119,8 +100,6 @@ jobs:
       - name: Build and verify macOS installer
         if: matrix.os == 'darwin'
         shell: bash
-        env:
-          PKG_VERSION: ${{ needs.version.outputs.pkg_version }}
         run: |
           set -euo pipefail
           sh scripts/package.sh pkg build/vaibe "$PKG_VERSION" "dist/$PACKAGE_FILE"
@@ -151,140 +130,121 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [version, build]
-    if: needs.version.outputs.channel != ''
+    needs: build
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           pattern: package-*
           merge-multiple: true
           path: dist
+
       - uses: oras-project/setup-oras@v2
+        if: github.ref_type == 'branch'
         with:
           version: 1.3.0
-      - name: Publish installers to GitHub Packages
+      - name: Publish branch installers to GitHub Packages
+        if: github.ref_type == 'branch'
         working-directory: dist
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ needs.version.outputs.channel }}
-          VAIBE_VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/heads/* ]]; then
-            head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-            if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
-              echo "The branch has advanced. Skipping publication of this older commit."
-              exit 0
-            fi
-          fi
-
-          sha256sum vaibe-linux-amd64.deb vaibe-macos-arm64.pkg vaibe-windows-amd64.zip > SHA256SUMS
-          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          oras push "ghcr.io/${GITHUB_REPOSITORY,,}:$CHANNEL" \
-            --artifact-type application/vnd.vaibe.cli.installers.v1 \
-            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --annotation "org.opencontainers.image.version=$VAIBE_VERSION" \
-            vaibe-linux-amd64.deb:application/vnd.debian.binary-package \
-            vaibe-macos-arm64.pkg:application/octet-stream \
-            vaibe-windows-amd64.zip:application/zip \
-            SHA256SUMS:text/plain
-
-  publish-release:
-    needs: [version, build]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: package-*
-          merge-multiple: true
-          path: dist
-      - name: Publish direct downloads to GitHub Releases
-        working-directory: dist
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ needs.version.outputs.channel }}
-          VAIBE_VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          release_tag="$CHANNEL"
-          notes="Installers for vaibe $VAIBE_VERSION. Built from $GITHUB_SHA."
-
-          installers=(vaibe-linux-amd64.deb vaibe-macos-arm64.pkg vaibe-windows-amd64.zip)
-          sha256sum "${installers[@]}" > SHA256SUMS
-          assets=("${installers[@]}" SHA256SUMS)
-          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # Keep an already published installer for this version on reruns.
-            existing=$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-            if grep -Fxq SHA256SUMS <<< "$existing"; then
-              for file in "${installers[@]}"; do
-                if ! grep -Fxq "$file" <<< "$existing"; then
-                  echo "Release $release_tag has checksums but is missing $file." >&2
-                  exit 1
-                fi
-              done
-            else
-              for file in "${installers[@]}"; do
-                if grep -Fxq "$file" <<< "$existing"; then
-                  gh release download "$release_tag" --pattern "$file" --clobber --repo "$GITHUB_REPOSITORY"
-                else
-                  gh release upload "$release_tag" "$file" --repo "$GITHUB_REPOSITORY"
-                fi
-              done
-              sha256sum "${installers[@]}" > SHA256SUMS
-              gh release upload "$release_tag" SHA256SUMS --repo "$GITHUB_REPOSITORY"
-            fi
-          else
-            gh release create "$release_tag" "${assets[@]}" --verify-tag \
-              --title "vaibe $CHANNEL" --notes "$notes" --repo "$GITHUB_REPOSITORY"
-          fi
-
-  publish-branch:
-    needs: build
-    if: startsWith(github.ref, 'refs/heads/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: package-*
-          merge-multiple: true
-          path: dist
-      - name: Publish installers for this branch revision
-        working-directory: dist
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          destination="refs/heads/downloads/$GITHUB_REF_NAME"
-          refs=$(git ls-remote "$remote" "$GITHUB_REF" "$destination")
-          head_sha=$(awk -v ref="$GITHUB_REF" '$2 == ref { print $1 }' <<< "$refs")
+          head_sha=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref { print $1 }')
           if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
             echo "The branch has advanced. Skipping publication of this older commit."
             exit 0
           fi
-          previous=$(awk -v ref="$destination" '$2 == ref { print $1 }' <<< "$refs")
+          tag=$GITHUB_REF_NAME
+          if [[ "$tag" != main && ! "$tag" =~ ^dev-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            branch_hash=$(printf '%s' "$GITHUB_REF_NAME" | sha256sum)
+            tag="branch-${branch_hash%% *}"
+          fi
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          oras push "ghcr.io/${GITHUB_REPOSITORY,,}:$tag" \
+            --image-spec v1.1 \
+            --artifact-type application/vnd.vaibe.cli.installers.v1 \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+            vaibe-linux-amd64.deb:application/vnd.debian.binary-package \
+            vaibe-macos-arm64.pkg:application/octet-stream \
+            vaibe-windows-amd64.zip:application/zip
 
+      - name: Publish stable installers to GitHub Releases
+        if: github.ref_type == 'tag'
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
           installers=(vaibe-linux-amd64.deb vaibe-macos-arm64.pkg vaibe-windows-amd64.zip)
+          if existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
+            for file in "${installers[@]}" SHA256SUMS; do
+              if ! grep -Fxq "$file" <<< "$existing"; then
+                echo "Release $GITHUB_REF_NAME is incomplete. Missing $file."
+                exit 1
+              fi
+            done
+            exit 0
+          fi
           sha256sum "${installers[@]}" > SHA256SUMS
-          printf '%s\n' "$GITHUB_SHA" > SOURCE_REVISION
+          gh release create "$GITHUB_REF_NAME" "${installers[@]}" SHA256SUMS --verify-tag \
+            --title "vaibe $GITHUB_REF_NAME" --notes "Built from $GITHUB_SHA." --repo "$GITHUB_REPOSITORY"
 
-          # Each download branch holds one generated snapshot.
-          gh auth setup-git --hostname "${GITHUB_SERVER_URL#https://}"
-          git init --quiet .
-          git add -- "${installers[@]}" SHA256SUMS SOURCE_REVISION
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit --quiet -m "Installers for $GITHUB_REF_NAME at $GITHUB_SHA"
-          git push --force-with-lease="$destination:$previous" "$remote" "HEAD:$destination"
+  docker:
+    needs: publish
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: github.ref_type == 'branch'
+        with:
+          name: package-linux-amd64
+          path: dist
+      - name: Reuse the published Linux installer for stable images
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$GITHUB_REF_NAME" --pattern vaibe-linux-amd64.deb --pattern SHA256SUMS --dir dist
+          cd dist
+          grep -E '^[0-9a-f]{64}  vaibe-linux-amd64\.deb$' SHA256SUMS | sha256sum --check
+      - name: Build and publish the CLI image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p image
+          dpkg-deb --fsys-tarfile dist/vaibe-linux-amd64.deb | tar -xO ./usr/bin/vaibe > image/vaibe
+          cp LICENSE image/LICENSE
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          image="ghcr.io/$owner/vaibe"
+          docker build --platform linux/amd64 --file Dockerfile --tag "$image:$GITHUB_REF_NAME" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" image
+          docker run --rm "$image:$GITHUB_REF_NAME" --version
+          if [[ "$GITHUB_REF_TYPE" == branch ]] &&
+            [[ "$(git ls-remote origin "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref { print $1 }')" != "$GITHUB_SHA" ]]; then
+            echo "The branch has advanced. Skipping publication of this older commit."
+            exit 0
+          fi
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            if [[ "$latest" == "$GITHUB_REF_NAME" ]]; then
+              docker tag "$image:$GITHUB_REF_NAME" "$image:latest"
+              docker push "$image:latest"
+            fi
+          fi

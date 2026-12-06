@@ -106,6 +106,25 @@ type RelayOffice struct {
 	Members int    `json:"members"`
 }
 
+// RelayHasMembers reports whether the state already has identities pinned to the relay.
+func RelayHasMembers(ctx context.Context, directory string) (bool, error) {
+	db, err := openNetworkDBReadOnly(filepath.Join(directory, "relay.db"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	var table bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='relay_members')").Scan(&table); err != nil || !table {
+		return false, err
+	}
+	var members bool
+	err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM relay_members)").Scan(&members)
+	return members, err
+}
+
 // InspectRelayOffices reads the current office policy without creating or migrating relay state.
 func InspectRelayOffices(ctx context.Context, directory string) (offices []RelayOffice, restricted bool, err error) {
 	db, err := openNetworkDBReadOnly(filepath.Join(directory, "relay.db"))

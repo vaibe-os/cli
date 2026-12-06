@@ -267,26 +267,36 @@ func (Instances) EnableNetwork(root, id string) error {
 }
 
 func (Instances) IgnoreNetwork(root string) error {
+	return appendIgnorePatterns(root, "/"+NetworkDirectory+"/")
+}
+
+func appendIgnorePatterns(root string, patterns ...string) error {
 	path := filepath.Join(root, ".gitignore")
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	const pattern = "/" + NetworkDirectory + "/"
+	existing := make(map[string]bool)
 	for line := range strings.SplitSeq(string(data), "\n") {
-		if strings.TrimSpace(line) == pattern {
-			return nil
+		existing[strings.TrimSpace(line)] = true
+	}
+	var addition strings.Builder
+	for _, pattern := range patterns {
+		if !existing[pattern] {
+			addition.WriteString(pattern + "\n")
 		}
+	}
+	if addition.Len() == 0 {
+		return nil
 	}
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
+	prefix := ""
 	if len(data) > 0 && data[len(data)-1] != '\n' {
-		prefix := "\n" + pattern + "\n"
-		_, err = file.WriteString(prefix)
-	} else {
-		_, err = fmt.Fprintln(file, pattern)
+		prefix = "\n"
 	}
+	_, err = file.WriteString(prefix + addition.String())
 	return errors.Join(err, file.Close())
 }

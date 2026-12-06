@@ -68,6 +68,35 @@ func TestSetupMenusKeepAdvancedScoped(t *testing.T) {
 	}
 }
 
+func TestRelayCheckoutWithoutRuntimeStateUsesRelayMenu(t *testing.T) {
+	root := t.TempDir()
+	data := []byte("schema: {kind: Relay, version: 1.0}\nid: a471a5b3-dd03-4c98-b784-779cdf0d18a7\nlisten: 127.0.0.1:8434\nendpoint: https://127.0.0.1:8434\n")
+	if err := os.WriteFile(filepath.Join(root, "vaibe.yaml"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(root, "deploy")
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tree := &command{name: "vaibe", path: []string{"vaibe"}, children: []*command{
+		{name: "relay", path: []string{"vaibe", "relay"}},
+		{name: "instance", children: []*command{{name: "new"}}},
+	}}
+	raw, _ := workspaceMenu(tree, nested, "")
+	menu := setupMenu(raw, nested, "")
+	status := menu.child("Relay status")
+	if status == nil {
+		t.Fatal("expected a relay menu")
+	}
+	content, err := status.load(t.Context())
+	if err != nil || len(content.entries) != 1 || content.entries[0].name != "Start relay" {
+		t.Fatalf("status = %+v, %v; want a stopped relay", content, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".vaibe")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("opening the relay menu created runtime state: %v", err)
+	}
+}
+
 func TestWizardRetriesOnlyFailedGeneration(t *testing.T) {
 	for _, operation := range []string{"harness", "package"} {
 		t.Run(operation, func(t *testing.T) {

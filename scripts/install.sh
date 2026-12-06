@@ -14,39 +14,99 @@ encode_ref() {
 
 branch_sha() {
   curl -fsSL -H 'Cache-Control: no-cache' "https://api.github.com/repos/vaibe-os/cli/git/ref/heads/$1" |
-    sed -n 's/^[[:space:]]*"sha": *"\([a-f0-9]*\)".*/\1/p'
+    oci_field ref
 }
 
-download_url() {
+release_url() {
   local revision=$1 release='https://github.com/vaibe-os/cli/releases'
-  local encoded source snapshot url
   if [[ -z "$revision" ]]; then
     printf '%s/latest/download\n' "$release"
-  elif [[ "$revision" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf '%s/download/%s\n' "$release" "$revision"
   else
-    case "/$revision/" in
-      /downloads/*|*//*|*/./*|*/../*)
-        printf 'Invalid branch name: %s\n' "$revision" >&2
-        return 1
-        ;;
-    esac
-    encoded=$(encode_ref "$revision")
-    if ! source=$(branch_sha "$encoded") || [[ ! "$source" =~ ^[a-f0-9]{40}$ ]]; then
-      printf 'Could not resolve branch %s.\n' "$revision" >&2
-      return 1
-    fi
-    if ! snapshot=$(branch_sha "downloads/$encoded") || [[ ! "$snapshot" =~ ^[a-f0-9]{40}$ ]]; then
-      printf 'No installer has been published for branch %s yet. Check GitHub Actions.\n' "$revision" >&2
-      return 1
-    fi
-    url="https://raw.githubusercontent.com/vaibe-os/cli/$snapshot"
-    if [[ "$(curl -fsSL "$url/SOURCE_REVISION")" != "$source" ]]; then
-      printf 'No installer is available for the current commit of %s (%s). Check GitHub Actions.\n' "$revision" "$source" >&2
-      return 1
-    fi
-    printf '%s\n' "$url"
+    printf '%s/download/%s\n' "$release" "$revision"
   fi
+}
+
+oci_field() {
+  local field=$1 asset=${2:-}
+  if command -v python3 >/dev/null; then
+    python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+field, asset = sys.argv[1:]
+if field == "digest":
+    values = [layer["digest"] for layer in data["layers"]
+              if layer.get("annotations", {}).get("org.opencontainers.image.title") == asset]
+    if len(values) != 1:
+        sys.exit("Expected exactly one installer layer for " + asset)
+    print(values[0])
+elif field == "revision":
+    print(data["annotations"]["org.opencontainers.image.revision"])
+elif field == "ref":
+    print(data["object"]["sha"])
+else:
+    print(data[field])
+' "$field" "$asset"
+  else
+    jq -er --arg field "$field" --arg asset "$asset" '
+      if $field == "digest" then
+        [.layers[] | select(.annotations["org.opencontainers.image.title"] == $asset) | .digest]
+        | if length == 1 then .[0] else error("Expected one installer layer") end
+      elif $field == "revision" then .annotations["org.opencontainers.image.revision"]
+      elif $field == "ref" then .object.sha
+      else .[$field] end'
+  fi
+}
+
+download_branch() {
+  local revision=$1 asset=$2 destination=$3
+  shift 3
+  local ref source tag token manifest digest published
+  local registry='https://ghcr.io/v2/vaibe-os/cli'
+  if ! command -v python3 >/dev/null && ! command -v jq >/dev/null; then
+    printf 'Branch installation requires python3 or jq to read GitHub Packages metadata.\n' >&2
+    return 1
+  fi
+  case "/$revision/" in
+    /downloads/*|*//*|*/./*|*/../*)
+      printf 'Invalid branch name: %s\n' "$revision" >&2
+      return 1 ;;
+  esac
+  ref=$(encode_ref "$revision")
+  if ! source=$(branch_sha "$ref") || [[ ! "$source" =~ ^[a-f0-9]{40}$ ]]; then
+    printf 'Could not resolve branch %s.\n' "$revision" >&2
+    return 1
+  fi
+  tag=$revision
+  if [[ "$revision" != main && ! "$revision" =~ ^dev-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    tag=$(printf '%s' "$revision" | "$@")
+    tag="branch-${tag%% *}"
+  fi
+  if ! token=$(curl -fsSL 'https://ghcr.io/token?service=ghcr.io&scope=repository:vaibe-os/cli:pull' | oci_field token) ||
+     [[ ! "$token" =~ ^[A-Za-z0-9._~+/-]+=*$ ]]; then
+    printf 'Could not obtain anonymous access to ghcr.io/vaibe-os/cli.\n' >&2
+    return 1
+  fi
+  if ! manifest=$(curl -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' "$registry/manifests/$tag"); then
+    printf 'No installer could be downloaded for branch %s. Check GitHub Actions and package visibility.\n' "$revision" >&2
+    return 1
+  fi
+  if [[ "$(printf '%s' "$manifest" | oci_field artifactType)" != application/vnd.vaibe.cli.installers.v1 ]]; then
+    printf 'Unexpected artifact type for branch %s.\n' "$revision" >&2
+    return 1
+  fi
+  published=$(printf '%s' "$manifest" | oci_field revision)
+  if [[ "$published" != "$source" ]]; then
+    printf 'No installer is available for the current commit of %s (%s). Check GitHub Actions.\n' "$revision" "$source" >&2
+    return 1
+  fi
+  digest=$(printf '%s' "$manifest" | oci_field digest "$asset")
+  if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+    printf 'Invalid installer digest for %s.\n' "$asset" >&2
+    return 1
+  fi
+  printf 'Downloading %s from GitHub Packages\n' "$asset" >&2
+  curl -fsSL -H "Authorization: Bearer $token" "$registry/blobs/$digest" -o "$destination" || return 1
+  printf '%s\n' "${digest#sha256:}"
 }
 
 install_vaibe() {
@@ -92,14 +152,19 @@ install_vaibe() {
   done
 
   directory=$(mktemp -d)
+  # Capture the quoted path before the function's local variables go out of scope.
+  # shellcheck disable=SC2064
   trap "$(printf 'rm -rf -- %q' "$directory")" EXIT
-  url=$(download_url "$revision")
-
-  printf 'Downloading %s from %s\n' "$asset" "$url"
-  curl -fsSL "$url/$asset" -o "$directory/$asset"
-  curl -fsSL "$url/SHA256SUMS" -o "$directory/SHA256SUMS"
   local expected actual
-  expected=$(awk -v file="$asset" '$2 == file { print $1 }' "$directory/SHA256SUMS")
+  if [[ -z "$revision" || "$revision" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    url=$(release_url "$revision")
+    printf 'Downloading %s from %s\n' "$asset" "$url"
+    curl -fsSL "$url/$asset" -o "$directory/$asset"
+    curl -fsSL "$url/SHA256SUMS" -o "$directory/SHA256SUMS"
+    expected=$(awk -v file="$asset" '$2 == file { print $1 }' "$directory/SHA256SUMS")
+  else
+    expected=$(download_branch "$revision" "$asset" "$directory/$asset" "${checksum[@]}")
+  fi
   actual=$("${checksum[@]}" "$directory/$asset")
   if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "${actual%% *}" != "$expected" ]]; then
     printf 'Checksum verification failed for %s.\n' "$asset" >&2

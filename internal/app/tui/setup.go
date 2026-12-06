@@ -19,18 +19,15 @@ func setupMenu(advanced *command, directory, relayOverride string) *command {
 	browser := *advanced
 	browser.name = "Advanced"
 	browser.usage = "Open the CLI command browser"
+	paths := repository.ResolveRelayPaths(directory, relayOverride)
 	switch {
 	case advanced.name == "relay":
-		dir := repository.ResolveRelayDirectory(directory, relayOverride)
-		if relayOverride == "" && repository.HasRelayState(directory) {
-			dir = directory
-		}
-		return taskGroup("Manage this relay", "", relayStatusMenu(dir), relayInvitationsMenu(dir), relayOfficesMenu(dir), &browser)
+		return taskGroup("Manage this relay", "", relayStatusMenu(paths), relayInvitationsMenu(paths.State), relayOfficesMenu(paths.State), &browser)
 	case advanced.child("instance") != nil:
 		root, _ := (repository.Instances{}).Find(directory)
 		return taskGroup("Configure this instance", "", networkMenu(root), harnessMenu(root), packagesMenu(root), &browser)
 	default:
-		return taskGroup("Set up vAIbe-OS", "", instanceSetup(directory), relaySetup(repository.ResolveRelayDirectory(directory, relayOverride)))
+		return taskGroup("Set up vAIbe-OS", "", instanceSetup(directory), relaySetup(paths.State))
 	}
 }
 

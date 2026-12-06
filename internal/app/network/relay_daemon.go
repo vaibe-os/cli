@@ -16,15 +16,16 @@ func RelayStart(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe relay start [--foreground]")
 	}
-	dir, err := relayDirectory(cmd)
+	paths, err := relayPaths(cmd)
 	if err != nil {
 		return err
 	}
 	if cmd.String("config") == "" {
-		if _, err := loadRelay(dir); err != nil {
+		if _, err := loadRelay(paths); err != nil {
 			return fmt.Errorf("initialize the relay first: %w", err)
 		}
 	}
+	dir := paths.State
 	path := filepath.Join(dir, "process.yaml")
 	if cmd.Bool("foreground") {
 		return runDaemon(ctx, path, func(ctx context.Context, ready func() error) error {
@@ -51,44 +52,44 @@ func RelayStop(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe relay stop")
 	}
-	dir, err := relayDirectory(cmd)
+	paths, err := relayPaths(cmd)
 	if err != nil {
 		return err
 	}
-	unlock, err := lockProcess(filepath.Join(dir, ".process.lock"))
+	unlock, err := lockProcess(filepath.Join(paths.State, ".process.lock"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if unlock != nil {
 		defer unlock()
 	}
-	return stopDaemon(ctx, cmd.Writer, filepath.Join(dir, "process.yaml"), "Relay")
+	return stopDaemon(ctx, cmd.Writer, filepath.Join(paths.State, "process.yaml"), "Relay")
 }
 
-func relayDirectory(cmd *cli.Command) (string, error) {
+func relayPaths(cmd *cli.Command) (repository.RelayPaths, error) {
 	start, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return repository.RelayPaths{}, err
 	}
 	var override string
 	if cmd.IsSet("state-dir") {
 		override = cmd.String("state-dir")
 		if override == "" {
-			return "", errors.New("--state-dir must not be empty")
+			return repository.RelayPaths{}, errors.New("--state-dir must not be empty")
 		}
 	}
-	return repository.ResolveRelayDirectory(start, override), nil
+	return repository.ResolveRelayPaths(start, override), nil
 }
 
 func RelayStatus(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe relay status")
 	}
-	dir, err := relayDirectory(cmd)
+	paths, err := relayPaths(cmd)
 	if err != nil {
 		return err
 	}
-	state, err := relayStatus(ctx, dir, repository.ReadLegacyNetworkState)
+	state, err := InspectRelay(ctx, paths)
 	if err != nil {
 		return err
 	}
@@ -101,16 +102,12 @@ type RelayState struct {
 	Running     bool `json:"running"`
 }
 
-func InspectRelay(ctx context.Context, dir string) (RelayState, error) {
-	return relayStatus(ctx, dir, repository.InspectNetworkState)
-}
-
-func relayStatus(ctx context.Context, dir string, readState stateReader) (RelayState, error) {
-	state, err := readRelay(dir, readState)
+func InspectRelay(ctx context.Context, paths repository.RelayPaths) (RelayState, error) {
+	state, err := loadRelay(paths)
 	initialized := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return RelayState{}, err
 	}
-	running, err := daemonRunning(ctx, filepath.Join(dir, "process.yaml"))
+	running, err := daemonRunning(ctx, filepath.Join(paths.State, "process.yaml"))
 	return RelayState{relayConfig: state, Initialized: initialized, Running: running}, err
 }

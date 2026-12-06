@@ -8,16 +8,15 @@ import (
 
 func workspaceMenu(tree *command, directory, relayOverride string) (*command, string) {
 	relay := tree.child("relay")
-	relayPath := repository.ResolveRelayDirectory(directory, relayOverride)
-	directRelay := relayOverride == "" && repository.HasRelayState(directory)
-	if directRelay {
-		relayPath = directory
+	paths := repository.ResolveRelayPaths(directory, relayOverride)
+	kind, _ := repository.RelayManifestKind(paths.Root)
+	hasState := repository.HasRelayState(paths.State)
+	if kind == "Relay" || hasState && (relayOverride != "" || paths.State == directory) {
+		setRelayDirectory(relay, paths.State)
+		return relay, "Relay / " + filepath.Base(paths.Root)
 	}
-	if relayOverride != "" || directRelay {
-		setRelayDirectory(relay, relayPath)
-		if repository.HasRelayState(relayPath) {
-			return relay, "Relay / " + filepath.Base(directory)
-		}
+	if relayOverride != "" {
+		setRelayDirectory(relay, paths.State)
 	}
 
 	repo := repository.Instances{}
@@ -38,8 +37,8 @@ func workspaceMenu(tree *command, directory, relayOverride string) (*command, st
 				return &scoped, name
 			}
 		}
-		if repository.HasRelayState(relayPath) {
-			return relay, "Relay / " + filepath.Base(directory)
+		if hasState {
+			return relay, "Relay / " + filepath.Base(paths.Root)
 		}
 	}
 	scoped := *tree

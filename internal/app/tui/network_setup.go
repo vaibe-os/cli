@@ -171,9 +171,10 @@ func relayStart(dir string) taskStep {
 	return relayStep(dir, "start", "start the relay", "Relay is running.")
 }
 
-func relayStatusMenu(dir string) *command {
+func relayStatusMenu(paths repository.RelayPaths) *command {
+	dir := paths.State
 	return dynamicGroup("Relay status", "Check, start or stop this relay", func(ctx context.Context) (taskMenuContent, error) {
-		state, err := network.InspectRelay(ctx, dir)
+		state, err := network.InspectRelay(ctx, paths)
 		if err != nil {
 			return taskMenuContent{}, err
 		}

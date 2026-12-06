@@ -23,3 +23,13 @@ or relevant documentation when command syntax or behavior changes. For a bug
 report, include the output of `vaibe --version`, your platform, and the steps
 to reproduce it. Remove credentials and invitation tokens from examples and
 logs.
+
+## Publishing
+
+The packaging workflow publishes branch installers to `ghcr.io/vaibe-os/cli`
+and tagged installers to GitHub Releases. It publishes the runnable
+`ghcr.io/vaibe-os/vaibe` image for `main` and stable tags.
+
+Set both packages to **Public** in the organization's package settings on
+first publication and verify downloads from a client without registry
+credentials. GitHub manages package visibility separately. See [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility#configuring-visibility-of-packages-for-an-organization).

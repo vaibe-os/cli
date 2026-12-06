@@ -42,78 +42,105 @@ type relayLink struct {
 	Expires     time.Time `json:"expires_at"`
 }
 
-func RelayInit(_ context.Context, cmd *cli.Command) error {
+func RelayInit(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe relay init [options]")
 	}
-	listen := cmd.String("listen")
-	if err := validateListen(listen); err != nil {
-		return err
-	}
-	endpoint := cmd.String("endpoint")
-	if endpoint == "" {
-		host, _, _ := net.SplitHostPort(listen)
-		if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-			return errors.New("set --endpoint to the HTTPS address reachable by instances")
-		}
-		endpoint = "https://" + listen
-	}
-	endpoint, err := driver.Endpoint(endpoint)
+	paths, err := relayPaths(cmd)
 	if err != nil {
 		return err
 	}
-	dir, err := relayDirectory(cmd)
-	if err != nil {
+	kind, err := repository.RelayManifestKind(paths.Root)
+	if err == nil && kind != "Relay" {
+		return errors.New("vaibe.yaml already belongs to another workspace; initialize the relay in its own directory")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := privateDirectory(dir); err != nil {
+	if err := privateDirectory(paths.State); err != nil {
 		return err
 	}
-	if err := ignoreRelayState(dir); err != nil {
-		return err
-	}
-	unlock, err := lockProcess(filepath.Join(dir, ".config.lock"))
+	unlock, err := lockProcess(filepath.Join(paths.State, ".config.lock"))
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	stored, err := loadRelay(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		stored = relayConfig{ID: uuid.NewString(), Listen: listen, Endpoint: endpoint}
-		if err := repository.WriteNetworkState(filepath.Join(dir, "relay.yaml"), "Relay", stored); err != nil {
+	stored, err := loadRelay(paths)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		stored, err = newRelayConfig(cmd)
+	case err == nil:
+		if cmd.IsSet("listen") && stored.Listen != cmd.String("listen") ||
+			cmd.IsSet("endpoint") && stored.Endpoint != cmd.String("endpoint") {
+			return errors.New("relay already initialized with a different address")
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err := paths.IgnoreState(); err != nil {
+		return err
+	}
+	if kind != "Relay" {
+		if err := paths.WriteManifest(stored); err != nil {
 			return err
 		}
-	} else if err != nil {
-		return err
-	} else if stored.Listen != listen || stored.Endpoint != endpoint {
-		return errors.New("relay already initialized with a different address")
 	}
-	if err := driver.CreateLocalTLS(dir, stored.ID); err != nil {
+	if err := ensureRelayIdentity(ctx, paths.State, stored.ID); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(cmd.Writer, "Relay initialized at %s\n", stored.Endpoint)
 	return err
 }
 
-func ignoreRelayState(dir string) error {
-	file, err := os.OpenFile(filepath.Join(dir, ".gitignore"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return nil
+// ensureRelayIdentity is called with the state directory's configuration lock held.
+func ensureRelayIdentity(ctx context.Context, dir, id string) error {
+	if !localTLSExists(dir) {
+		hasMembers, err := repository.RelayHasMembers(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if hasMembers {
+			return errors.New("relay TLS credentials are missing or incomplete; restore them with the relay database")
+		}
+		if err := driver.CreateLocalTLS(dir, id); err != nil {
+			return err
+		}
+	}
+	_, err := loadTLS(dir, id, driver.TLSFiles{})
+	return err
+}
+
+func newRelayConfig(cmd *cli.Command) (relayConfig, error) {
+	listen := cmd.String("listen")
+	if err := validateListen(listen); err != nil {
+		return relayConfig{}, err
+	}
+	endpoint := cmd.String("endpoint")
+	if endpoint == "" {
+		host, _, _ := net.SplitHostPort(listen)
+		if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+			return relayConfig{}, errors.New("set --endpoint to the HTTPS address reachable by instances")
+		}
+		endpoint = "https://" + listen
+	}
+	endpoint, err := driver.Endpoint(endpoint)
+	if err != nil {
+		return relayConfig{}, err
+	}
+	return relayConfig{ID: uuid.NewString(), Listen: listen, Endpoint: endpoint}, nil
+}
+
+func loadRelay(paths repository.RelayPaths) (relayConfig, error) {
+	var state relayConfig
+	kind, err := repository.RelayManifestKind(paths.Root)
+	switch {
+	case err == nil && kind == "Relay":
+		err = repository.ReadNetworkState(filepath.Join(paths.Root, "vaibe.yaml"), "Relay", &state)
+	case err == nil || errors.Is(err, os.ErrNotExist):
+		err = repository.InspectNetworkState(filepath.Join(paths.State, "relay.yaml"), "Relay", filepath.Join(paths.State, "coordinator.json"), &state)
 	}
 	if err != nil {
-		return err
-	}
-	_, err = file.WriteString("*\n!.gitignore\n")
-	return errors.Join(err, file.Close())
-}
-
-func loadRelay(dir string) (relayConfig, error) {
-	return readRelay(dir, repository.ReadLegacyNetworkState)
-}
-
-func readRelay(dir string, readState stateReader) (relayConfig, error) {
-	var state relayConfig
-	if err := readState(filepath.Join(dir, "relay.yaml"), "Relay", filepath.Join(dir, "coordinator.json"), &state); err != nil {
 		return state, err
 	}
 	endpoint, err := driver.Endpoint(state.Endpoint)
@@ -123,8 +150,22 @@ func readRelay(dir string, readState stateReader) (relayConfig, error) {
 	return state, nil
 }
 
-func relayTLS(dir, id string, cmd *cli.Command) (*tls.Config, error) {
-	return loadTLS(dir, id, tlsFiles(cmd))
+func relayTLS(ctx context.Context, paths repository.RelayPaths, id string, cmd *cli.Command) (*tls.Config, error) {
+	files := tlsFiles(cmd)
+	if files.Certificate == "" && files.Key == "" && !localTLSExists(paths.State) {
+		if err := privateDirectory(paths.State); err != nil {
+			return nil, err
+		}
+		unlock, err := lockProcess(filepath.Join(paths.State, ".config.lock"))
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		if err := ensureRelayIdentity(ctx, paths.State, id); err != nil {
+			return nil, err
+		}
+	}
+	return loadTLS(paths.State, id, files)
 }
 
 func RelayInvite(ctx context.Context, cmd *cli.Command) error {
@@ -132,19 +173,19 @@ func RelayInvite(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 || (cmd.IsSet("office") && !validOffice.MatchString(office)) {
 		return errors.New("usage: vaibe relay invite [--office <name>]")
 	}
-	dir, err := relayDirectory(cmd)
+	paths, err := relayPaths(cmd)
 	if err != nil {
 		return err
 	}
-	state, err := loadRelay(dir)
+	state, err := loadRelay(paths)
 	if err != nil {
 		return fmt.Errorf("initialize the relay first: %w", err)
 	}
-	config, err := relayTLS(dir, state.ID, cmd)
+	config, err := relayTLS(ctx, paths, state.ID, cmd)
 	if err != nil {
 		return err
 	}
-	store, err := repository.OpenRelayStore(dir)
+	store, err := repository.OpenRelayStore(paths.State)
 	if err != nil {
 		return err
 	}
@@ -211,14 +252,17 @@ func RelayOfficeList(ctx context.Context, cmd *cli.Command) error {
 }
 
 func openOfficeStore(cmd *cli.Command) (*repository.RelayStore, error) {
-	dir, err := relayDirectory(cmd)
+	paths, err := relayPaths(cmd)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := loadRelay(dir); err != nil {
+	if _, err := loadRelay(paths); err != nil {
 		return nil, fmt.Errorf("initialize the relay first: %w", err)
 	}
-	return repository.OpenRelayStore(dir)
+	if err := privateDirectory(paths.State); err != nil {
+		return nil, err
+	}
+	return repository.OpenRelayStore(paths.State)
 }
 
 func RelayJoin(ctx context.Context, cmd *cli.Command) error {
@@ -280,12 +324,12 @@ type enrollment struct {
 	SigningKey string `json:"signing_key"`
 }
 
-func serveManagedRelay(ctx context.Context, cmd *cli.Command, dir string, ready func() error) error {
-	state, err := loadRelay(dir)
+func serveManagedRelay(ctx context.Context, cmd *cli.Command, paths repository.RelayPaths, ready func() error) error {
+	state, err := loadRelay(paths)
 	if err != nil {
 		return fmt.Errorf("initialize the relay first: %w", err)
 	}
-	config, err := relayTLS(dir, state.ID, cmd)
+	config, err := relayTLS(ctx, paths, state.ID, cmd)
 	if err != nil {
 		return err
 	}
@@ -293,7 +337,7 @@ func serveManagedRelay(ctx context.Context, cmd *cli.Command, dir string, ready 
 	if address == "" {
 		address = state.Listen
 	}
-	return runRelay(ctx, cmd.ErrWriter, dir, func(store *repository.RelayStore) error {
+	return runRelay(ctx, cmd.ErrWriter, paths.State, func(store *repository.RelayStore) error {
 		relay := managedRelay(store, state.ID)
 		fmt.Fprintf(cmd.Writer, "Relay listening on %s\n", address)
 		return driver.ServePeers(ctx, address, config, relay, ready)

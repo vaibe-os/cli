@@ -563,27 +563,27 @@ func RelayServe(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 0 {
 		return errors.New("usage: vaibe relay serve [options]")
 	}
-	dir, err := relayDirectory(cmd)
+	paths, err := relayPaths(cmd)
 	if err != nil {
 		return err
 	}
-	if err := privateDirectory(dir); err != nil {
+	if err := privateDirectory(paths.State); err != nil {
 		return err
 	}
-	return runDaemon(ctx, filepath.Join(dir, "process.yaml"), func(ctx context.Context, ready func() error) error {
+	return runDaemon(ctx, filepath.Join(paths.State, "process.yaml"), func(ctx context.Context, ready func() error) error {
 		return relayServe(ctx, cmd, ready)
 	})
 }
 
 func relayServe(ctx context.Context, cmd *cli.Command, ready func() error) error {
-	path, err := relayDirectory(cmd)
+	paths, err := relayPaths(cmd)
 	if err != nil {
 		return err
 	}
 	if cmd.String("config") == "" {
-		return serveManagedRelay(ctx, cmd, path, ready)
+		return serveManagedRelay(ctx, cmd, paths, ready)
 	}
-	if _, err := loadRelay(path); !errors.Is(err, os.ErrNotExist) {
+	if _, err := loadRelay(paths); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
 			return err
 		}
@@ -623,7 +623,7 @@ func relayServe(ctx context.Context, cmd *cli.Command, ready func() error) error
 	if address == "" {
 		address = defaultRelayListen
 	}
-	return runRelay(ctx, cmd.ErrWriter, path, func(store *repository.RelayStore) error {
+	return runRelay(ctx, cmd.ErrWriter, paths.State, func(store *repository.RelayStore) error {
 		return driver.ServeWithReady(ctx, address, config, driver.RelayHandler(store, relay.Members), ready)
 	})
 }

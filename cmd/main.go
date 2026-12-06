@@ -56,7 +56,7 @@ func newApp(interactive bool) *cli.Command {
 			},
 			{
 				Name: "relay", Usage: "Operate a store-and-forward relay", Commands: []*cli.Command{
-					{Name: "init", Usage: "Initialize a relay", Flags: []cli.Flag{
+					{Name: "init", Usage: "Create or migrate vaibe.yaml for a relay", Flags: []cli.Flag{
 						relayStateFlag(),
 						&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8434", Usage: "Relay HTTPS listen address"},
 						&cli.StringFlag{Name: "endpoint", Usage: "Relay HTTPS origin reachable by instances"},
@@ -225,7 +225,7 @@ func pairFlags() []cli.Flag {
 }
 
 func relayStateFlag() cli.Flag {
-	return &cli.StringFlag{Name: "state-dir", Value: repository.RelayDirectory, Usage: "Relay state directory"}
+	return &cli.StringFlag{Name: "state-dir", Value: repository.RelayDirectory, Usage: "Directory for relay keys, mailbox and process state"}
 }
 
 func messagePayloadFlags() []cli.Flag {
