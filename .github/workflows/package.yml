@@ -230,7 +230,7 @@ jobs:
           cp LICENSE image/LICENSE
           owner=${GITHUB_REPOSITORY_OWNER,,}
           image="ghcr.io/$owner/vaibe"
-          docker build --platform linux/amd64 --file Dockerfile --tag "$image:$GITHUB_REF_NAME" \
+          docker build --platform linux/amd64 --file docker/go/Dockerfile --tag "$image:$GITHUB_REF_NAME" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" image
           docker run --rm "$image:$GITHUB_REF_NAME" --version
