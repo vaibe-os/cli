@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.10.0 — 2026-12-06
+
+- Add `vaibe tui` with guided instance and relay setup. The available actions follow the current workspace, with choices for harnesses and packages and a list of installed packages.
+- Let `vaibe instance new` select harnesses and packages during setup. Resolve official package names through the catalog and leave installed packages out of the add-package choices.
+- Add one-line installers for the latest stable release or a revision selected with `--revision` on Linux and macOS or `-Revision` on Windows. Stable installers are GitHub Release assets. Branch builds come from `ghcr.io/vaibe-os/cli-installer`.
+- Publish the Linux amd64 CLI Docker image to `ghcr.io/vaibe-os/cli` under the release tag and `latest`. Development builds use the `main` image tag.
+- Keep relay configuration in `vaibe.yaml` and runtime data in a separate directory. Start a relay with `--listen` and `--endpoint` or their environment variables. Startup saves the addresses and preserves the existing relay identity.
+
 ## v0.9.0 — 2026-12-05
 
 First versioned release of the vAIbe OS CLI.

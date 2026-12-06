@@ -13,7 +13,7 @@ Supports Debian or Ubuntu amd64 and macOS Apple Silicon.
 curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash
 
 # Install a specific release
-curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision v0.9.0
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision v0.10.0
 
 # Install the current build of a branch
 curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision main
@@ -28,7 +28,7 @@ Run in PowerShell.
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1)))
 
 # Install a specific release
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision v0.9.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision v0.10.0
 
 # Install the current build of a branch
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision main
@@ -54,7 +54,7 @@ docker run --rm ghcr.io/vaibe-os/cli:latest --version
 docker run --rm ghcr.io/vaibe-os/cli:main --version
 ```
 
-Use a release tag such as `v0.9.0` once its image has been published to pin
+Use a release tag such as `v0.10.0` once its image has been published to pin
 the Docker version. To operate on files in a checkout, mount it at
 `/workspace`. See [Deploy with Docker Compose](docs/network.md#deploy-with-docker-compose)
 for a relay service.
