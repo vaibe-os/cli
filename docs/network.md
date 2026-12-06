@@ -105,7 +105,7 @@ Relays already using `.vaibe-relay/` continue using that directory.
 ### Deploy with Docker Compose
 
 The server needs Docker Compose and access to the public
-`ghcr.io/vaibe-os/vaibe` image. Use a release that supports the root `Relay`
+`ghcr.io/vaibe-os/cli` image. Use a release that supports the root `Relay`
 manifest or the `main` image.
 
 1. Prepare the relay's `vaibe.yaml` on a machine with that CLI. Run this for a
@@ -125,7 +125,7 @@ manifest or the `main` image.
    ```yaml
    services:
      relay:
-       image: ghcr.io/vaibe-os/vaibe:main
+       image: ghcr.io/vaibe-os/cli:main
        command: ["relay", "serve", "--state-dir", "/state"]
        ports:
          - "8434:8434"

@@ -61,7 +61,7 @@ download_branch() {
   local revision=$1 asset=$2 destination=$3
   shift 3
   local ref source tag token manifest digest published
-  local registry='https://ghcr.io/v2/vaibe-os/cli'
+  local registry='https://ghcr.io/v2/vaibe-os/cli-installer'
   if ! command -v python3 >/dev/null && ! command -v jq >/dev/null; then
     printf 'Branch installation requires python3 or jq to read GitHub Packages metadata.\n' >&2
     return 1
@@ -81,9 +81,9 @@ download_branch() {
     tag=$(printf '%s' "$revision" | "$@")
     tag="branch-${tag%% *}"
   fi
-  if ! token=$(curl -fsSL 'https://ghcr.io/token?service=ghcr.io&scope=repository:vaibe-os/cli:pull' | oci_field token) ||
+  if ! token=$(curl -fsSL 'https://ghcr.io/token?service=ghcr.io&scope=repository:vaibe-os/cli-installer:pull' | oci_field token) ||
      [[ ! "$token" =~ ^[A-Za-z0-9._~+/-]+=*$ ]]; then
-    printf 'Could not obtain anonymous access to ghcr.io/vaibe-os/cli.\n' >&2
+    printf 'Could not obtain anonymous access to ghcr.io/vaibe-os/cli-installer.\n' >&2
     return 1
   fi
   if ! manifest=$(curl -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' "$registry/manifests/$tag"); then

@@ -54,6 +54,7 @@ function Get-BranchSha([string] $Branch) {
 }
 
 function Receive-BranchInstaller([string] $Branch, [string] $Asset, [string] $Destination) {
+    $package = 'vaibe-os/cli-installer'
     if ($Branch -cmatch '^downloads/|(^|/)\.{1,2}(/|$)|^/|/$|//') {
         throw "Invalid branch name: $Branch"
     }
@@ -70,15 +71,15 @@ function Receive-BranchInstaller([string] $Branch, [string] $Asset, [string] $De
             $sha256.Dispose()
         }
     }
-    $registry = "https://ghcr.io/v2/$repository"
+    $registry = "https://ghcr.io/v2/$package"
     try {
-        $token = (Invoke-RestMethod -UseBasicParsing "https://ghcr.io/token?service=ghcr.io&scope=repository:${repository}:pull").token
+        $token = (Invoke-RestMethod -UseBasicParsing "https://ghcr.io/token?service=ghcr.io&scope=repository:${package}:pull").token
     }
     catch {
-        throw "Could not obtain anonymous access to ghcr.io/$repository."
+        throw "Could not obtain anonymous access to ghcr.io/$package."
     }
     if ($token -cnotmatch '^[A-Za-z0-9._~+/-]+=*$') {
-        throw "Invalid registry token for ghcr.io/$repository."
+        throw "Invalid registry token for ghcr.io/$package."
     }
     $headers = @{ Authorization = "Bearer $token" }
     try {

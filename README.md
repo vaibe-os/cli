@@ -40,8 +40,9 @@ Run `vaibe --version` to check the installed version.
 
 Download stable installers from [GitHub Releases](https://github.com/vaibe-os/cli/releases).
 Branch installers are downloaded from the public GitHub package
-`ghcr.io/vaibe-os/cli` once CI has published the current commit. On Linux and
-macOS, branch installation uses `python3` or `jq` to read registry metadata.
+`ghcr.io/vaibe-os/cli-installer` once CI has published the current commit.
+On Linux and macOS, branch installation uses `python3` or `jq` to read registry
+metadata.
 Git-backed packages require Git on your PATH.
 
 ### Docker
@@ -49,8 +50,8 @@ Git-backed packages require Git on your PATH.
 The public Linux amd64 image includes the full CLI and Git.
 
 ```sh
-docker run --rm ghcr.io/vaibe-os/vaibe:latest --version
-docker run --rm ghcr.io/vaibe-os/vaibe:main --version
+docker run --rm ghcr.io/vaibe-os/cli:latest --version
+docker run --rm ghcr.io/vaibe-os/cli:main --version
 ```
 
 Use a release tag such as `v0.9.0` once its image has been published to pin

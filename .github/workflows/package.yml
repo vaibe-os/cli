@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: package-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -138,6 +138,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v7
+        if: github.ref_type == 'branch'
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: package-*
@@ -164,8 +168,10 @@ jobs:
             branch_hash=$(printf '%s' "$GITHUB_REF_NAME" | sha256sum)
             tag="branch-${branch_hash%% *}"
           fi
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          previous=$(bash ../scripts/package-version.sh current cli-installer "$tag")
           printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          oras push "ghcr.io/${GITHUB_REPOSITORY,,}:$tag" \
+          oras push "ghcr.io/$owner/cli-installer:$tag" \
             --image-spec v1.1 \
             --artifact-type application/vnd.vaibe.cli.installers.v1 \
             --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
@@ -173,6 +179,7 @@ jobs:
             vaibe-linux-amd64.deb:application/vnd.debian.binary-package \
             vaibe-macos-arm64.pkg:application/octet-stream \
             vaibe-windows-amd64.zip:application/zip
+          bash ../scripts/package-version.sh prune cli-installer "$previous"
 
       - name: Publish stable installers to GitHub Releases
         if: github.ref_type == 'tag'
@@ -229,7 +236,7 @@ jobs:
           dpkg-deb --fsys-tarfile dist/vaibe-linux-amd64.deb | tar -xO ./usr/bin/vaibe > image/vaibe
           cp LICENSE image/LICENSE
           owner=${GITHUB_REPOSITORY_OWNER,,}
-          image="ghcr.io/$owner/vaibe"
+          image="ghcr.io/$owner/cli"
           docker build --platform linux/amd64 --provenance=false --file docker/go/Dockerfile --tag "$image:$GITHUB_REF_NAME" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" image
@@ -240,11 +247,15 @@ jobs:
             exit 0
           fi
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          previous=$(bash scripts/package-version.sh current cli "$GITHUB_REF_NAME")
           docker push "$image:$GITHUB_REF_NAME"
+          bash scripts/package-version.sh prune cli "$previous"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
             if [[ "$latest" == "$GITHUB_REF_NAME" ]]; then
+              previous=$(bash scripts/package-version.sh current cli latest)
               docker tag "$image:$GITHUB_REF_NAME" "$image:latest"
               docker push "$image:latest"
+              bash scripts/package-version.sh prune cli "$previous"
             fi
           fi
