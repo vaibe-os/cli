@@ -95,7 +95,10 @@ vaibe relay start --state-dir /srv/vaibe/relay-state
 
 Use the same state path for relay administration commands. Existing instances
 pin the relay certificate, so restore its TLS files together with the database.
-To change the configured addresses, edit `vaibe.yaml` and restart the relay.
+To change the configured addresses, restart with `--listen` or `--endpoint`,
+or set `VAIBE_RELAY_LISTEN` and `VAIBE_RELAY_ENDPOINT`. Flags take precedence
+over environment variables, which take precedence over the stored values.
+The relay saves the new addresses in `vaibe.yaml` and keeps its ID.
 
 For an older relay, run `vaibe relay init` from its existing workspace. Pass its
 original `--state-dir` if it used a custom one. This exports the existing ID and
@@ -104,75 +107,45 @@ Relays already using `.vaibe-relay/` continue using that directory.
 
 ### Deploy with Docker Compose
 
-The server needs Docker Compose and access to the public
-`ghcr.io/vaibe-os/cli` image. Use a release that supports the root `Relay`
-manifest or the `main` image.
+Use an image with support for `relay serve --endpoint`. Run the relay from a
+persistent working directory and supply the listen address and public HTTPS
+origin through the environment:
 
-1. Prepare the relay's `vaibe.yaml` on a machine with that CLI. Run this for a
-   new relay, using an HTTPS address reachable from the instances' LAN or VPN.
+```yaml
+services:
+  relay:
+    image: ghcr.io/vaibe-os/cli:main
+    working_dir: /state
+    command: ["relay", "serve", "--state-dir", "/state"]
+    environment:
+      VAIBE_RELAY_LISTEN: "0.0.0.0:8434"
+      VAIBE_RELAY_ENDPOINT: ${VAIBE_RELAY_ENDPOINT:?Set the relay HTTPS origin}
+    volumes:
+      - type: bind
+        source: ${VAIBE_RELAY_STATE_DIR:-/srv/vaibe/relay-state}
+        target: /state
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+```
 
-   ```sh
-   vaibe relay init --listen 0.0.0.0:8434 --endpoint https://relay.example:8434
-   ```
+Create the host state directory before starting Compose. The relay creates
+`vaibe.yaml` in that directory on first launch. To migrate an existing relay,
+stop its process and copy its current `vaibe.yaml` into the directory with
+its TLS files and database before starting Compose. Keep the whole directory
+together when backing up or migrating the relay.
 
-   For an existing relay, follow the migration above and update `listen` in
-   the manifest to `0.0.0.0:8434` for the container. Commit `vaibe.yaml` and
-   `.gitignore` to the relay repository and check it out on the server.
+Set `VAIBE_RELAY_ENDPOINT` in the Compose environment. Use a host-specific
+Compose override to publish the TCP port or attach the relay to a reverse
+proxy. Configure TCP TLS passthrough when using a proxy so the relay can
+authenticate client certificates.
 
-2. Create `compose.yaml` beside `vaibe.yaml` in the relay checkout. To pin
-   the container version for CI, use a release tag in `image`.
-
-   ```yaml
-   services:
-     relay:
-       image: ghcr.io/vaibe-os/cli:main
-       command: ["relay", "serve", "--state-dir", "/state"]
-       ports:
-         - "8434:8434"
-       volumes:
-         - type: bind
-           source: ./vaibe.yaml
-           target: /workspace/vaibe.yaml
-           read_only: true
-           bind:
-             create_host_path: false
-         - type: bind
-           source: ${VAIBE_RELAY_STATE_DIR:-/srv/vaibe/relay-state}
-           target: /state
-           bind:
-             create_host_path: false
-       restart: unless-stopped
-   ```
-
-3. For a fresh deployment, create the state directory and start the relay.
-
-   ```sh
-   sudo install -d -m 0700 /srv/vaibe/relay-state
-   docker compose up -d --pull always relay
-   docker compose exec relay vaibe relay status --state-dir /state
-   ```
-
-   For an existing relay, stop the old process and set
-   `VAIBE_RELAY_STATE_DIR` in the Compose `.env` file to its absolute state
-   directory on the Docker host. Start Compose with that directory mounted so
-   the TLS identity, office membership, and queued messages are preserved.
-
-   Publish the relay's TCP port on a network the instances can reach. For
-   example, use `"443:8434"` when the endpoint uses port 443 on the Docker
-   host. If a load balancer sits in front of the relay, use TCP passthrough
-   so the relay can authenticate client certificates.
-
-4. Manage offices and issue invitations through the running container.
-
-   ```sh
-   docker compose exec relay vaibe relay office add --state-dir /state team
-   docker compose exec relay vaibe relay invite --office team --state-dir /state
-   docker compose logs --tail=100 relay
-   ```
-
-   After updating the relay manifest or image tag, run
-   `docker compose up -d --pull always --force-recreate relay`. Keep the same state
-   directory across deployments.
+```sh
+docker compose up -d --pull always
+docker compose exec relay vaibe relay status --state-dir /state
+docker compose exec relay vaibe relay office add --state-dir /state team
+docker compose exec relay vaibe relay invite --office team --state-dir /state
+```
 
 ### Overlapping offices
 

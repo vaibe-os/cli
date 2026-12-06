@@ -20,20 +20,20 @@ func RelayStart(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	if cmd.String("config") == "" {
+	if cmd.String("config") == "" && !cmd.IsSet("listen") && !cmd.IsSet("endpoint") {
 		if _, err := loadRelay(paths); err != nil {
-			return fmt.Errorf("initialize the relay first: %w", err)
+			return fmt.Errorf("initialize the relay or set --listen or --endpoint: %w", err)
 		}
 	}
 	dir := paths.State
+	if err := privateDirectory(dir); err != nil {
+		return err
+	}
 	path := filepath.Join(dir, "process.yaml")
 	if cmd.Bool("foreground") {
 		return runDaemon(ctx, path, func(ctx context.Context, ready func() error) error {
 			return relayServe(ctx, cmd, ready)
 		})
-	}
-	if err := privateDirectory(dir); err != nil {
-		return err
 	}
 	unlock, err := lockProcess(filepath.Join(dir, ".process.lock"))
 	if err != nil {
@@ -45,7 +45,7 @@ func RelayStart(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	return launchDaemon(ctx, cmd, workdir, path, filepath.Join(dir, "relay.log"), "Relay",
-		[]string{"relay", "start", "--foreground", "--state-dir", dir}, "listen", "config", "tls-cert", "tls-key", "tls-ca")
+		[]string{"relay", "start", "--foreground", "--state-dir", dir}, "listen", "endpoint", "config", "tls-cert", "tls-key", "tls-ca")
 }
 
 func RelayStop(ctx context.Context, cmd *cli.Command) error {

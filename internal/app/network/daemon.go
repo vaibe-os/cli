@@ -89,7 +89,7 @@ func launchDaemon(ctx context.Context, cmd *cli.Command, workdir, path, logPath,
 	}
 	for _, flag := range flags {
 		if value := cmd.String(flag); value != "" {
-			if flag != "listen" {
+			if flag != "listen" && flag != "endpoint" {
 				value, err = filepath.Abs(value)
 				if err != nil {
 					return err

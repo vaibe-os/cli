@@ -583,6 +583,9 @@ func relayServe(ctx context.Context, cmd *cli.Command, ready func() error) error
 	if cmd.String("config") == "" {
 		return serveManagedRelay(ctx, cmd, paths, ready)
 	}
+	if cmd.IsSet("endpoint") {
+		return errors.New("--endpoint is only supported for managed relays")
+	}
 	if _, err := loadRelay(paths); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
 			return err

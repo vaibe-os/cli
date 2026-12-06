@@ -61,15 +61,9 @@ func newApp(interactive bool) *cli.Command {
 						&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8434", Usage: "Relay HTTPS listen address"},
 						&cli.StringFlag{Name: "endpoint", Usage: "Relay HTTPS origin reachable by instances"},
 					}, Action: network.RelayInit},
-					{Name: "serve", Usage: "Run an HTTPS relay", Flags: networkTLSFlags(
-						&cli.StringFlag{Name: "listen", Usage: "Override the relay HTTPS listen address"},
-						&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
-						relayStateFlag()), Action: network.RelayServe},
-					{Name: "start", Usage: "Start the relay in the background", Flags: networkTLSFlags(
-						&cli.BoolFlag{Name: "foreground", Usage: "Keep the process in the foreground"},
-						&cli.StringFlag{Name: "listen", Usage: "Override the relay HTTPS listen address"},
-						&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
-						relayStateFlag()), Action: network.RelayStart},
+					{Name: "serve", Usage: "Run an HTTPS relay", Flags: relayServeFlags(), Action: network.RelayServe},
+					{Name: "start", Usage: "Start the relay in the background", Flags: relayServeFlags(
+						&cli.BoolFlag{Name: "foreground", Usage: "Keep the process in the foreground"}), Action: network.RelayStart},
 					{Name: "stop", Usage: "Stop this directory's managed relay", Flags: []cli.Flag{
 						relayStateFlag(),
 					}, Action: network.RelayStop},
@@ -226,6 +220,15 @@ func pairFlags() []cli.Flag {
 
 func relayStateFlag() cli.Flag {
 	return &cli.StringFlag{Name: "state-dir", Value: repository.RelayDirectory, Usage: "Directory for relay keys, mailbox and process state"}
+}
+
+func relayServeFlags(extra ...cli.Flag) []cli.Flag {
+	return networkTLSFlags(append(extra,
+		&cli.StringFlag{Name: "listen", Sources: cli.EnvVars("VAIBE_RELAY_LISTEN"), Usage: "Relay HTTPS listen address (saved to vaibe.yaml in managed mode)"},
+		&cli.StringFlag{Name: "endpoint", Sources: cli.EnvVars("VAIBE_RELAY_ENDPOINT"), Usage: "Public HTTPS origin to save in vaibe.yaml"},
+		&cli.StringFlag{Name: "config", Usage: "Manual CA-based membership YAML file"},
+		relayStateFlag(),
+	)...)
 }
 
 func messagePayloadFlags() []cli.Flag {

@@ -68,7 +68,7 @@ func RelayInit(ctx context.Context, cmd *cli.Command) error {
 	stored, err := loadRelay(paths)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		stored, err = newRelayConfig(cmd)
+		stored, err = newRelayConfig(cmd.String("listen"), cmd.String("endpoint"))
 	case err == nil:
 		if cmd.IsSet("listen") && stored.Listen != cmd.String("listen") ||
 			cmd.IsSet("endpoint") && stored.Endpoint != cmd.String("endpoint") {
@@ -111,12 +111,10 @@ func ensureRelayIdentity(ctx context.Context, dir, id string) error {
 	return err
 }
 
-func newRelayConfig(cmd *cli.Command) (relayConfig, error) {
-	listen := cmd.String("listen")
+func newRelayConfig(listen, endpoint string) (relayConfig, error) {
 	if err := validateListen(listen); err != nil {
 		return relayConfig{}, err
 	}
-	endpoint := cmd.String("endpoint")
 	if endpoint == "" {
 		host, _, _ := net.SplitHostPort(listen)
 		if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
@@ -132,20 +130,87 @@ func newRelayConfig(cmd *cli.Command) (relayConfig, error) {
 }
 
 func loadRelay(paths repository.RelayPaths) (relayConfig, error) {
-	var state relayConfig
 	kind, err := repository.RelayManifestKind(paths.Root)
-	switch {
-	case err == nil && kind == "Relay":
-		err = repository.ReadNetworkState(filepath.Join(paths.Root, "vaibe.yaml"), "Relay", &state)
-	case err == nil || errors.Is(err, os.ErrNotExist):
-		err = repository.InspectNetworkState(filepath.Join(paths.State, "relay.yaml"), "Relay", filepath.Join(paths.State, "coordinator.json"), &state)
-	}
+	state, err := readRelayConfig(paths, kind, err)
 	if err != nil {
 		return state, err
 	}
 	endpoint, err := driver.Endpoint(state.Endpoint)
 	if !driver.ValidID(state.ID) || validateListen(state.Listen) != nil || err != nil || endpoint != state.Endpoint {
 		return state, errors.New("invalid relay configuration")
+	}
+	return state, nil
+}
+
+func readRelayConfig(paths repository.RelayPaths, kind string, err error) (relayConfig, error) {
+	var state relayConfig
+	switch {
+	case err == nil && kind == "Relay":
+		err = repository.ReadNetworkState(filepath.Join(paths.Root, "vaibe.yaml"), "Relay", &state)
+	case err == nil || errors.Is(err, os.ErrNotExist):
+		err = repository.InspectNetworkState(filepath.Join(paths.State, "relay.yaml"), "Relay", filepath.Join(paths.State, "coordinator.json"), &state)
+	}
+	return state, err
+}
+
+func configureManagedRelay(paths repository.RelayPaths, cmd *cli.Command) (relayConfig, error) {
+	if !cmd.IsSet("listen") && !cmd.IsSet("endpoint") {
+		state, err := loadRelay(paths)
+		if err != nil {
+			return state, fmt.Errorf("initialize the relay or set --listen or --endpoint: %w", err)
+		}
+		return state, nil
+	}
+	unlock, err := lockProcess(filepath.Join(paths.State, ".config.lock"))
+	if err != nil {
+		return relayConfig{}, err
+	}
+	defer unlock()
+
+	kind, manifestErr := repository.RelayManifestKind(paths.Root)
+	if manifestErr == nil && kind != "Relay" {
+		return relayConfig{}, errors.New("vaibe.yaml already belongs to another workspace; run the relay in its own directory")
+	}
+	stored, err := readRelayConfig(paths, kind, manifestErr)
+	if errors.Is(err, os.ErrNotExist) && errors.Is(manifestErr, os.ErrNotExist) {
+		if localTLSExists(paths.State) || repository.HasRelayState(paths.State) {
+			return relayConfig{}, errors.New("restore vaibe.yaml with the original relay ID before using the existing relay state")
+		}
+		listen := defaultRelayListen
+		if cmd.IsSet("listen") {
+			listen = cmd.String("listen")
+		}
+		endpoint := cmd.String("endpoint")
+		if cmd.IsSet("endpoint") && endpoint == "" {
+			return relayConfig{}, errors.New("--endpoint must not be empty")
+		}
+		stored, err = newRelayConfig(listen, endpoint)
+	}
+	if err != nil {
+		return stored, err
+	}
+	state := stored
+	if cmd.IsSet("listen") {
+		state.Listen = cmd.String("listen")
+	}
+	if cmd.IsSet("endpoint") {
+		state.Endpoint, err = driver.Endpoint(cmd.String("endpoint"))
+		if err != nil {
+			return state, err
+		}
+	}
+	endpoint, err := driver.Endpoint(state.Endpoint)
+	if !driver.ValidID(state.ID) || validateListen(state.Listen) != nil || err != nil || endpoint != state.Endpoint {
+		return state, errors.New("invalid relay configuration")
+	}
+	if errors.Is(manifestErr, os.ErrNotExist) {
+		if err := paths.IgnoreState(); err != nil {
+			return state, err
+		}
+		return state, paths.WriteManifest(state)
+	}
+	if stored != state {
+		return state, repository.WriteNetworkState(filepath.Join(paths.Root, "vaibe.yaml"), "Relay", state)
 	}
 	return state, nil
 }
@@ -177,9 +242,9 @@ func RelayInvite(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	state, err := loadRelay(paths)
+	state, err := configureManagedRelay(paths, cmd)
 	if err != nil {
-		return fmt.Errorf("initialize the relay first: %w", err)
+		return err
 	}
 	config, err := relayTLS(ctx, paths, state.ID, cmd)
 	if err != nil {
@@ -333,14 +398,10 @@ func serveManagedRelay(ctx context.Context, cmd *cli.Command, paths repository.R
 	if err != nil {
 		return err
 	}
-	address := cmd.String("listen")
-	if address == "" {
-		address = state.Listen
-	}
 	return runRelay(ctx, cmd.ErrWriter, paths.State, func(store *repository.RelayStore) error {
 		relay := managedRelay(store, state.ID)
-		fmt.Fprintf(cmd.Writer, "Relay listening on %s\n", address)
-		return driver.ServePeers(ctx, address, config, relay, ready)
+		fmt.Fprintf(cmd.Writer, "Relay listening on %s\n", state.Listen)
+		return driver.ServePeers(ctx, state.Listen, config, relay, ready)
 	})
 }
 

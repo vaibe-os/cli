@@ -172,8 +172,9 @@ send a message, and `vaibe message inbox` to review incoming messages. See [Inte
 direct, relay, and full-mesh setup, package-defined types, and task proposals.
 Use the [shared team mailbox](docs/network.md#share-a-team-mailbox-across-git-clones)
 when several Git clones work under one network identity.
-For a managed relay, keep its root `vaibe.yaml` in Git and preserve its runtime
-directory across deployments. See [Deploy a relay from Git](docs/network.md#deploy-a-relay-from-git)
+A managed relay can start from `vaibe.yaml` or from addresses supplied through
+flags or environment variables. Preserve its runtime directory across deployments.
+See [Deploy a relay from Git](docs/network.md#deploy-a-relay-from-git)
 and [Deploy with Docker Compose](docs/network.md#deploy-with-docker-compose).
 
 ## Configure harnesses
