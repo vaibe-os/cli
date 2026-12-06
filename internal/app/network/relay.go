@@ -242,9 +242,9 @@ func RelayInvite(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	state, err := configureManagedRelay(paths, cmd)
+	state, err := loadRelay(paths)
 	if err != nil {
-		return err
+		return fmt.Errorf("initialize the relay first: %w", err)
 	}
 	config, err := relayTLS(ctx, paths, state.ID, cmd)
 	if err != nil {
@@ -390,9 +390,9 @@ type enrollment struct {
 }
 
 func serveManagedRelay(ctx context.Context, cmd *cli.Command, paths repository.RelayPaths, ready func() error) error {
-	state, err := loadRelay(paths)
+	state, err := configureManagedRelay(paths, cmd)
 	if err != nil {
-		return fmt.Errorf("initialize the relay first: %w", err)
+		return err
 	}
 	config, err := relayTLS(ctx, paths, state.ID, cmd)
 	if err != nil {
