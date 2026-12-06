@@ -11,7 +11,13 @@ import (
 
 func TestProjectIntegrityFindsDuplicateArchivedIDAndWrongStatus(t *testing.T) {
 	tree := fstest.MapFS{
-		"projects/demo/vaibe.yaml": {Data: []byte("schema: {kind: Project, version: 1.0}\nname: Demo\ncreated: \"2026-12-01\"\nstatus: active\n")},
+		"projects/demo/vaibe.yaml": {Data: []byte("schema: {kind: Project, version: 1.0}\nname: Demo\ncreated: \"2026-12-01\"\nstatus: active\nmembers: [vaibe-os, maya]\n")},
+	}
+	for _, username := range []string{"vaibe-os", "maya"} {
+		card := "members/" + username
+		tree[card+"/README.md"] = &fstest.MapFile{}
+		tree[card+"/AGENTS.md"] = &fstest.MapFile{}
+		tree[card+"/vaibe.yaml"] = &fstest.MapFile{Data: []byte("schema: {kind: Member, version: 1.0}\nusername: " + username + "\n")}
 	}
 	for _, folder := range []string{"meetings", "source-materials", "knowledge-base"} {
 		tree["projects/demo/"+folder+"/.gitkeep"] = &fstest.MapFile{}
@@ -27,7 +33,8 @@ project: demo
 created: "2026-12-01"
 status: открыта
 priority: Средний
-assignee: vAIbe-OS
+assignee: vaibe-os
+reviewer: maya
 `)}
 		}
 	}
@@ -38,6 +45,15 @@ assignee: vAIbe-OS
 	if len(results) != 2 || !strings.Contains(results[0].Message, "duplicate task number") ||
 		!strings.Contains(results[1].Message, "archived status") {
 		t.Fatalf("unexpected findings: %+v", results)
+	}
+	task := tree["projects/demo/tasks/001-first/vaibe.yaml"]
+	task.Data = []byte(strings.ReplaceAll(string(task.Data), "reviewer: maya", "reviewer: outsider"))
+	results, err = checkProjects(context.Background(), tree, entity.Guard{ID: "test", Severity: "error"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 || !strings.Contains(results[0].Message, `reviewer "outsider" must be listed`) {
+		t.Fatalf("unexpected findings with a reviewer outside the project: %+v", results)
 	}
 }
 

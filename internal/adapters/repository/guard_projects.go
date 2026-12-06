@@ -42,10 +42,6 @@ func checkProjects(ctx context.Context, tree fs.FS, guard entity.Guard) ([]entit
 	if err != nil {
 		return nil, err
 	}
-	roster, err := teamRoster(tree, &f)
-	if err != nil {
-		return f.items, err
-	}
 	for _, entry := range projects {
 		if err := ctx.Err(); err != nil {
 			return f.items, err
@@ -54,15 +50,19 @@ func checkProjects(ctx context.Context, tree fs.FS, guard entity.Guard) ([]entit
 			continue
 		}
 		project := path.Join("projects", entry.Name())
-		if err := checkProject(tree, project, roster, &f); err != nil {
+		if err := checkProject(tree, project, &f); err != nil {
 			return f.items, err
 		}
 	}
 	return f.items, nil
 }
 
-func checkProject(tree fs.FS, project string, roster map[string][]string, f *findings) error {
+func checkProject(tree fs.FS, project string, f *findings) error {
 	if err := checkProjectFiles(tree, project, "Project", f); err != nil {
+		return err
+	}
+	members, err := checkProjectMembers(tree, path.Join(project, "vaibe.yaml"), f)
+	if err != nil {
 		return err
 	}
 	for _, name := range []string{"tasks", "meetings", "source-materials", "knowledge-base"} {
@@ -98,7 +98,7 @@ func checkProject(tree fs.FS, project string, roster map[string][]string, f *fin
 					seen[key] = task
 				}
 			}
-			if err := checkTask(tree, task, path.Base(project), number, archived, roster, f); err != nil {
+			if err := checkTask(tree, task, path.Base(project), number, archived, members, f); err != nil {
 				return err
 			}
 		}
@@ -106,7 +106,7 @@ func checkProject(tree fs.FS, project string, roster map[string][]string, f *fin
 	return nil
 }
 
-func checkTask(tree fs.FS, task, project, number string, archived bool, roster map[string][]string, f *findings) error {
+func checkTask(tree fs.FS, task, project, number string, archived bool, members map[string]bool, f *findings) error {
 	if err := checkProjectFiles(tree, task, "Task", f); err != nil {
 		return err
 	}
@@ -149,8 +149,8 @@ func checkTask(tree fs.FS, task, project, number string, archived bool, roster m
 		person, ok := value.(string)
 		if !ok || strings.TrimSpace(person) == "" {
 			f.add(filename, role+" must name one person or agent")
-		} else if roster != nil && person != "vAIbe-OS" && person != "не назначен" && !slices.Contains(roster[person], role) {
-			f.add(filename, fmt.Sprintf("%s %q has no matching %s role in team/", role, person, role))
+		} else if members != nil && !(role == "assignee" && person == "не назначен") && !members[person] {
+			f.add(filename, fmt.Sprintf("%s %q must be listed in the project's members", role, person))
 		}
 	}
 	results := path.Join(task, "results")
@@ -313,49 +313,51 @@ func requirePath(tree fs.FS, filename string, directory bool, f *findings) error
 	return nil
 }
 
-func teamRoster(tree fs.FS, f *findings) (map[string][]string, error) {
-	entries, err := optionalEntries(tree, "team")
+func checkProjectMembers(tree fs.FS, manifest string, f *findings) (map[string]bool, error) {
+	fields, err := readYAMLFields(tree, manifest)
 	if err != nil {
-		return nil, err
+		return nil, nil // The file check already reported the manifest.
 	}
-	var roster map[string][]string
-	aliases := make(map[string]string)
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+	usernames, valid := stringList(fields["members"])
+	if !valid {
+		f.add(manifest, "members must be a list of member usernames")
+		return nil, nil
+	}
+	members := make(map[string]bool, len(usernames))
+	for _, username := range usernames {
+		if !fs.ValidPath(username) || username == "." || strings.TrimSpace(username) != username ||
+			strings.ContainsAny(username, `/\<>:"|?*`) {
+			f.add(manifest, fmt.Sprintf("invalid member username %q", username))
 			continue
 		}
-		if roster == nil {
-			roster = make(map[string][]string)
+		if members[username] {
+			f.add(manifest, fmt.Sprintf("duplicate member username %q", username))
+			continue
 		}
-		filename := path.Join("team", entry.Name(), "README.md")
-		data, err := readRegular(tree, filename)
+		members[username] = true
+		card := path.Join("members", username)
+		for _, file := range []string{"README.md", "AGENTS.md", "vaibe.yaml"} {
+			if err := requirePath(tree, path.Join(card, file), false, f); err != nil {
+				return nil, err
+			}
+		}
+		filename := path.Join(card, "vaibe.yaml")
+		member, err := readYAMLFields(tree, filename)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return roster, err
-		}
-		fields, err := markdownFields(data)
-		if err != nil {
-			f.add(filename, "invalid team frontmatter")
+			f.add(filename, fmt.Sprintf("invalid Member manifest: %v", err))
 			continue
 		}
-		roles, _ := stringList(fields["roles"])
-		roster[entry.Name()] = roles
-		parts := strings.Fields(entry.Name())
-		if len(parts) > 1 {
-			first := parts[0]
-			if _, present := aliases[first]; present {
-				aliases[first] = ""
-			} else {
-				aliases[first] = entry.Name()
-			}
+		schema, _ := member["schema"].(map[string]any)
+		version := schema["version"]
+		if schema["kind"] != "Member" || (version != 1 && version != 1.0) || member["username"] != username {
+			f.add(filename, "expected a Member/1.0 manifest with a username matching the directory")
 		}
 	}
-	for first, full := range aliases {
-		if _, exact := roster[first]; full != "" && !exact {
-			roster[first] = roster[full]
-		}
+	if !members[defaultProjectMember] {
+		f.add(manifest, "members must include vaibe-os")
 	}
-	return roster, nil
+	return members, nil
 }

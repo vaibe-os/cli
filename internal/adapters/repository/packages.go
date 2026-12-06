@@ -98,7 +98,7 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 			if adoptLegacyCore {
 				return recordSource(filepath.Join(cache, installed), source.Dependency)
 			}
-			return save()
+			return savePackage(root, installed, save)
 		}
 	}
 
@@ -143,7 +143,7 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 		if err := os.Rename(path, destination); err != nil {
 			return err
 		}
-		if err := save(); err != nil {
+		if err := savePackage(root, name, save); err != nil {
 			return errors.Join(err, os.RemoveAll(destination))
 		}
 		return nil
@@ -163,7 +163,7 @@ func (packages Packages) Ensure(ctx context.Context, root string, source entity.
 		}
 		return errors.Join(err, os.Remove(backup))
 	}
-	if err := save(); err != nil {
+	if err := savePackage(root, name, save); err != nil {
 		if moveErr := os.Rename(destination, path); moveErr != nil {
 			return errors.Join(err, fmt.Errorf("move replacement aside to restore package from %s: %w", previous, moveErr))
 		}

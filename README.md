@@ -111,7 +111,8 @@ instance directory.
 
 Repeat `--harness` and `--package` to select several harnesses or packages.
 `project-manager` installs the official project management package from
-`vaibe-os/pkg-projects-management`. The package flag also accepts local or
+`vaibe-os/pkg-projects-management` and creates the built-in agent's member
+card at `members/vaibe-os/` if it is missing. The package flag also accepts local or
 Git sources. Enabled harnesses are generated after the selected packages
 are installed.
 
