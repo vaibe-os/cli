@@ -1,0 +1,37 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Run Go tests
+        run: make test
+
+  windows-harness:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Exercise the CLI with a custom core and local extension
+        run: go test ./cmd -run '^TestKodikRecovery$' -count=1
+      - name: Install and refresh native harness files on Windows
+        run: go test ./internal/adapters/repository -run '^TestNativeHarnessWindowsPaths$' -count=1
