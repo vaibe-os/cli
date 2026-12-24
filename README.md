@@ -4,7 +4,7 @@
 
 vAIbe-OS is an open-source operating system for working with AI. You set the goal and decide which results to accept. The `vaibe` CLI sets up a folder where your AI agent can read project decisions, work on tasks and save results for review. We call that folder an **instance**. Open it in your editor, start another chat or inspect the files yourself. You can use one locally or connect separate team instances through a server.
 
-[Website](https://vaibe-os.github.io/) · [По-русски](https://vaibe-os.github.io/ru/) · [Install](#install-the-cli) · [Personal walkthrough](#try-a-personal-task) · [Team walkthrough](#try-a-team-handoff) · [Support](https://github.com/vaibe-os/cli/issues)
+[Website](https://os.vaibe.studio/) · [По-русски](https://os.vaibe.studio/ru/) · [Install](#install-the-cli) · [Personal walkthrough](#try-a-personal-task) · [Team walkthrough](#try-a-team-handoff) · [Support](https://github.com/vaibe-os/cli/issues)
 
 **Choose a build.** For the personal walkthrough use the stable v0.1.0 release and Git. For team messaging, startup assistance and the rest of this reference use the development build of `main`. The server and CLI should come from the same commit. Check the [package schemas and migration guide](docs/package-schemas.md) before upgrading an existing instance.
 

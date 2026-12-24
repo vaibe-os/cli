@@ -15,6 +15,8 @@
 
 ### Changed
 
+- Link to the English and Russian guides at os.vaibe.studio.
+
 - Guide new users from installation to a reviewed personal task or a verified team exchange, with separate stable and development instructions.
 
 - Replace relay, team and mailbox processes with one PostgreSQL-backed server, encrypted discussions, scoped devices and a status panel. The old SQLite files and commands are not supported.
