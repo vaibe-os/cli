@@ -25,7 +25,7 @@ func Main(_ context.Context, cmd *cli.Command) error {
 		}
 	}
 	for _, name := range names {
-		if err := repository.ConfigureAgent(name, cmd.Name == "remove"); err != nil {
+		if err := repository.ConfigureAgent(name, cmd.Name == "uninstall"); err != nil {
 			return err
 		}
 		fmt.Fprintf(cmd.Writer, "%s: %s complete. Open a new session to reload user instructions.\n", name, cmd.Name)

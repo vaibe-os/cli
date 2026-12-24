@@ -6,7 +6,7 @@ vAIbe-OS is an open-source operating system for working with AI. You set the goa
 
 [Website](https://os.vaibe.studio/) · [По-русски](https://os.vaibe.studio/ru/) · [Install](#install-the-cli) · [Personal walkthrough](#try-a-personal-task) · [Team walkthrough](#try-a-team-handoff) · [Support](https://github.com/vaibe-os/cli/issues)
 
-**Choose a build.** Stable v0.2.0 supports both walkthroughs. Install Git and use the same release for your CLI, team server and packages. Use `main` to try development builds. Check the [package schemas and migration guide](docs/package-schemas.md) before upgrading an existing instance.
+**Choose a build.** CLI v0.2.1 supports both walkthroughs with the v0.2.0 packages. Install Git and use the same CLI version on the workstation and team server. Use `main` to try development builds. Check the [package schemas and migration guide](docs/package-schemas.md) before upgrading an existing instance.
 
 **Upgrading from v0.1.0?** The `relay`, `team` and `network` commands have been removed. Keep your old checkout and data for reference. The [team server](docs/network.md) uses a new PostgreSQL database and cannot import the previous SQLite mailboxes. Enroll each device separately.
 
@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.s
 Install a specific release
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision v0.2.0
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision v0.2.1
 ```
 
 Install the current build of a branch
@@ -47,7 +47,7 @@ Latest stable release
 Install a specific release
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision v0.2.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision v0.2.1
 ```
 
 Install the current build of a branch
@@ -92,9 +92,20 @@ vaibe agent install claude
 vaibe agent install codex claude
 ```
 
-This adds a marked instruction and the `vaibe-start` skill to the selected user profiles (`CODEX_HOME` or `~/.codex`, `CLAUDE_CONFIG_DIR` or `~/.claude`). Open a new session in an empty folder and ask the agent to start vAIbe-OS locally. It should check the CLI version and help first. Instance harnesses are selected separately.
+This writes a marked block in the selected profile's `AGENTS.md` (Codex) or `CLAUDE.md` (Claude Code) and installs the `vaibe-start` skill. Profile roots are `CODEX_HOME` or `~/.codex` and `CLAUDE_CONFIG_DIR` or `~/.claude`. The block lists commands and flags so the agent can answer CLI questions before loading any skill or running a command.
 
-To undo the setup, run `vaibe agent remove codex` or `vaibe agent remove claude`. Personal text outside the block stays intact. A modified block or skill stops the change so you can save your edits.
+Open a new session and ask “Create a vAIbe-OS instance in ~/Projects/work”. The wizard should first ask what you want to do in work through the agent's question tool. If the session has no working question tool, it walks through numbered choices in chat. You can change the folder, name, agents and packages or cancel before creation. For a terminal menu outside the agent, run `vaibe tui` outside an instance.
+
+After upgrading the CLI, repeat the install command for your chosen profiles and open a new session. This updates unmodified managed instructions and skills while preserving text outside the block. The v0.2.0 binary still writes the previous instructions. Use the same or a newer CLI to update or remove a profile.
+
+To uninstall, use `vaibe agent uninstall codex` or `vaibe agent uninstall claude`. Personal text outside the block stays intact. A modified block or skill stops the change so you can save your edits.
+
+To recreate a Codex profile after upgrading from v0.2.0, run these commands with v0.2.1 and open a fresh Codex session.
+
+```sh
+vaibe agent uninstall codex
+vaibe agent install codex
+```
 
 The offline Windows installer bundled in the v0.2.0 ZIP still asks about agent setup. Press Enter there to skip it.
 
@@ -119,7 +130,7 @@ vaibe harness list
 
 ## Try a team handoff
 
-Use **v0.2.0**. Start with one question and two projects, Support and Engineering. Decide who may read the question, who will check the evidence and who may respond to the customer. Each enrolled member of either instance can read the exchange. Keep personal notes and credentials out of it.
+Use CLI v0.2.1 with the v0.2.0 packages. Start with one question and two projects, Support and Engineering. Decide who may read the question, who will check the evidence and who may respond to the customer. Each enrolled member of either instance can read the exchange. Keep personal notes and credentials out of it.
 
 1. An operator [deploys the server](docs/network.md#deploy-with-docker-compose). A maintainer of both GitLab projects registers the two instances, enables both directions, checks each employee's GitLab membership and matching member card, and privately issues a separate invitation per device. Follow [access and onboarding](docs/network.md#access-and-onboarding). A grant to view the panel is separate from enrollment.
 2. In each local instance folder, run `vaibe device join` and paste the invitation at the hidden prompt. Run `vaibe device status` and check the project and member.
@@ -150,7 +161,7 @@ docker run --rm ghcr.io/vaibe-os/cli:latest --version
 docker run --rm ghcr.io/vaibe-os/cli:main --version
 ```
 
-Use a release tag such as `v0.2.0` once its image has been published to pin
+Use a release tag such as `v0.2.1` once its image has been published to pin
 the Docker version. To operate on files in a checkout, mount it at
 `/workspace`. See [Deploy with Docker Compose](docs/network.md#deploy-with-docker-compose)
 for the team service.

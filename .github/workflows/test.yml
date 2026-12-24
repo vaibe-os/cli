@@ -67,6 +67,6 @@ jobs:
       - name: Exercise the CLI with a custom core and local extension
         run: go test ./cmd -run '^TestKodikRecovery$' -count=1
       - name: Verify setup and removal inside temporary agent profiles
-        run: go test ./internal/adapters/repository -run '^TestAgentScope$' -count=1
+        run: go test ./internal/adapters/repository ./cmd -run '^TestAgent' -count=1
       - name: Install and refresh native harness files on Windows
         run: go test ./internal/adapters/repository -run '^TestNativeHarnessWindowsPaths$' -count=1

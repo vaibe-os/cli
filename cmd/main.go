@@ -63,7 +63,7 @@ func newApp(interactive bool) *cli.Command {
 			{
 				Name: "agent", Usage: "Manage startup instructions and the vaibe-start skill for Codex and Claude Code", Commands: []*cli.Command{
 					{Name: "install", Usage: "Add startup instructions and the vaibe-start skill for codex or claude", ArgsUsage: "<agent> [agent]", Description: agent.Examples("install"), Action: agent.Main},
-					{Name: "remove", Usage: "Remove unmodified startup instructions and skill", ArgsUsage: "<agent> [agent]", Description: agent.Examples("remove"), Action: agent.Main},
+					{Name: "uninstall", Usage: "Remove unmodified startup instructions and skill", ArgsUsage: "<agent> [agent]", Description: agent.Examples("uninstall"), Action: agent.Main},
 				}},
 			{Name: "run", Usage: "Run installed package scripts", SkipFlagParsing: true, HideHelp: true, Action: run.Main},
 			{Name: "schema", Usage: "Inspect installed manifest schemas", Commands: schemaCommands()},

@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Start instance creation with interactive choices in Codex and Claude Code. Include the CLI command and flag reference in the global startup instructions and upgrade unmodified v0.2.0 profiles on repeat agent install.
+- Rename the agent profile removal command to `vaibe agent uninstall`. It accepts codex, claude or both names and recognizes profiles installed by v0.2.0.
 - Finish CLI installation without prompting for an agent or modifying user profiles. Run `vaibe agent install` separately with the desired profile names. Show full examples in CLI help and on missing or invalid arguments.
 
 ## [0.2.0] — 2026-12-24

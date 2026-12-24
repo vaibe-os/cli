@@ -1,0 +1,3 @@
+# Embedded user instructions must match across installer builds.
+internal/adapters/repository/profile.md text eol=lf
+internal/adapters/repository/vaibe-start.md text eol=lf

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"bytes"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -9,7 +10,14 @@ import (
 	"strings"
 )
 
-const guide = "When asked about vAIbe-OS or a vaibe instance, use the local vaibe-start skill. Before any web search, locate vaibe on PATH (command -v vaibe or Get-Command vaibe), then run vaibe --version and vaibe --help. Ask before installing anything."
+//go:embed profile.md
+var guide string
+
+//go:embed vaibe-start.md
+var skill string
+
+// Only replace profiles that match an unmodified version shipped by the CLI.
+const legacyGuide = "When asked about vAIbe-OS or a vaibe instance, use the local vaibe-start skill. Before any web search, locate vaibe on PATH (command -v vaibe or Get-Command vaibe), then run vaibe --version and vaibe --help. Ask before installing anything."
 const previousSkill = `---
 name: vaibe-start
 description: Start or resume vAIbe-OS locally, including from an empty folder. Explain setup or help someone who is stuck.
@@ -24,7 +32,7 @@ Show the proposed command and let the user change the choices before creating an
 After creation, open the exact root, change the working directory there, run vaibe instance info and confirm the enabled skills are visible. A queued editor request does not prove that the correct folder opened.
 For a team, plan the instances and members first. Never publish without explicit permission.
 `
-const skill = previousSkill + `A broad subject leaves the first outcome undecided. Offer concrete choices and help choosing, then wait. Reuse prior answers after a pause. For a team, walk through one handoff, showing who can read each source before preparing repositories. In an installed instance use core-setup if available.
+const releasedSkill = previousSkill + `A broad subject leaves the first outcome undecided. Offer concrete choices and help choosing, then wait. Reuse prior answers after a pause. For a team, walk through one handoff, showing who can read each source before preparing repositories. In an installed instance use core-setup if available.
 `
 const begin = "<!-- vaibe-start:begin -->"
 const end = "<!-- vaibe-start:end -->"
@@ -89,18 +97,22 @@ func ConfigureAgent(name string, remove bool) error {
 	if err != nil {
 		return err
 	}
-	block := "\n" + begin + "\n" + guide + "\n" + end + "\n"
+	block := "\n" + begin + "\n" + guide + end + "\n"
+	installed := block
 	current := string(prior)
 	exists := strings.Contains(current, begin) || strings.Contains(current, end)
-	if exists && (strings.Count(current, begin) != 1 || strings.Count(current, end) != 1 || !strings.Contains(current, block)) {
+	if exists && !strings.Contains(current, block) {
+		installed = "\n" + begin + "\n" + legacyGuide + "\n" + end + "\n"
+	}
+	if exists && (strings.Count(current, begin) != 1 || strings.Count(current, end) != 1 || !strings.Contains(current, installed)) {
 		return fmt.Errorf("preserved edited instructions in %s. Move personal changes outside the vaibe-start block before retrying", rule)
 	}
-	if old != nil && !bytes.Equal(old, []byte(skill)) && !bytes.Equal(old, []byte(previousSkill)) {
+	if old != nil && !bytes.Equal(old, []byte(skill)) && !bytes.Equal(old, []byte(previousSkill)) && !bytes.Equal(old, []byte(releasedSkill)) {
 		return fmt.Errorf("preserved existing %s. Move your changes to a separate skill before retrying", path)
 	}
 	if remove {
 		if exists {
-			next := strings.Replace(current, block, "", 1)
+			next := strings.Replace(current, installed, "", 1)
 			if next == "" {
 				err = root.Remove(rule)
 			} else {
@@ -115,7 +127,7 @@ func ConfigureAgent(name string, remove bool) error {
 		}
 		return nil
 	}
-	if old == nil || bytes.Equal(old, []byte(previousSkill)) {
+	if !bytes.Equal(old, []byte(skill)) {
 		if err = root.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
@@ -125,6 +137,9 @@ func ConfigureAgent(name string, remove bool) error {
 	}
 	if !exists {
 		return replaceProfile(root, rule, []byte(current+block))
+	}
+	if installed != block {
+		return replaceProfile(root, rule, []byte(strings.Replace(current, installed, block, 1)))
 	}
 	return nil
 }

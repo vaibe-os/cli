@@ -71,3 +71,69 @@ func TestAgentScope(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentReleasedProfile(t *testing.T) {
+	for _, name := range []string{"codex", "claude"} {
+		for _, action := range []string{"upgrade", "remove", "edited rule", "edited skill"} {
+			t.Run(name+"/"+action, func(t *testing.T) {
+				base := t.TempDir()
+				t.Setenv("CODEX_HOME", base)
+				t.Setenv("CLAUDE_CONFIG_DIR", base)
+				rule := filepath.Join(base, "AGENTS.md")
+				if name == "claude" {
+					rule = filepath.Join(base, "CLAUDE.md")
+				}
+				path := filepath.Join(base, "skills", "vaibe-start", "SKILL.md")
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				original := "before\n" + begin + "\n" + legacyGuide + "\n" + end + "\nafter"
+				body := releasedSkill
+				switch action {
+				case "edited rule":
+					original = strings.Replace(original, legacyGuide, legacyGuide+" edit", 1)
+				case "edited skill":
+					body += " edit"
+				}
+				for file, data := range map[string]string{rule: original, path: body} {
+					if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				check := func(file, want string) {
+					t.Helper()
+					got, err := os.ReadFile(file)
+					if err != nil || string(got) != want {
+						t.Fatalf("unexpected contents of %s: %v", file, err)
+					}
+				}
+				if strings.HasPrefix(action, "edited") {
+					for _, remove := range []bool{false, true} {
+						if ConfigureAgent(name, remove) == nil {
+							t.Fatal("expected protection for personal edits")
+						}
+						check(rule, original)
+						check(path, body)
+					}
+					return
+				}
+				if action == "upgrade" {
+					for range 2 {
+						if err := ConfigureAgent(name, false); err != nil {
+							t.Fatal(err)
+						}
+						check(rule, "before\n"+begin+"\n"+guide+end+"\nafter")
+						check(path, skill)
+					}
+				}
+				if err := ConfigureAgent(name, true); err != nil {
+					t.Fatal(err)
+				}
+				check(rule, "beforeafter")
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("skill still present: %v", err)
+				}
+			})
+		}
+	}
+}
