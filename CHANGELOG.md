@@ -4,6 +4,9 @@
 
 ### Added
 
+- Select pending conversations on the server before reading message text. Keep UTF-8 documents intact and expose maintainer operations for draft requests and task links.
+- Check links in member records and detect empty result files during review.
+
 - Choose Codex or Claude Code startup help, review settings before creation and inspect the active root, skills and installed revisions.
 - Prepare local Git repositories and preview private publication through GitHub, GitLab or Gitea CLIs.
 - Join a device from a private link and use the team API for messages, comments, read receipts, decisions and linked results.

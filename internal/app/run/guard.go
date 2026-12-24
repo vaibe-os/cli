@@ -70,6 +70,35 @@ func Guard(ctx context.Context, root string, g entity.Guard) ([]entity.GuardFind
 				}
 			}
 			return items, nil
+		case "has-content":
+			if top != "projects" || !strings.Contains(file, "/tasks/") || !strings.Contains(file, "/results/") {
+				return nil, errors.New("expected task results")
+			}
+			present := false
+			err := fs.WalkDir(w.FS(), file, func(name string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if strings.HasPrefix(d.Name(), ".") {
+					if d.IsDir() {
+						return fs.SkipDir
+					}
+					return nil
+				}
+				info, err := d.Info()
+				if err != nil {
+					return err
+				}
+				if info.Mode().IsRegular() && info.Size() > 0 {
+					present = true
+					return fs.SkipAll
+				}
+				return nil
+			})
+			return present, err
 		case "manifest":
 			return repository.ScriptManifest(root, file)
 		case "readme":
@@ -85,7 +114,7 @@ func Guard(ctx context.Context, root string, g entity.Guard) ([]entity.GuardFind
 		}
 		return nil, errors.New("unknown capability")
 	}
-	out, e := starscript.Execute(ctx, script.Code, "guard", map[string]string{"check": g.Check}, capability)
+	out, e := starscript.Execute(ctx, script.Code, "guard", map[string]any{"check": g.Check, "inspect_results": true}, capability)
 	if e != nil {
 		return nil, e
 	}

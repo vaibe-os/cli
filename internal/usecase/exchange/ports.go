@@ -30,6 +30,6 @@ type Store interface {
 	Token(context.Context, []byte, bool) (entity.Actor, error)
 	Join(context.Context, []byte, []byte) (int64, error)
 	Revoke(context.Context, int64, int64) error
-	History(context.Context, entity.Actor) ([]entity.Letter, error)
+	History(context.Context, entity.Actor, bool) ([]entity.Letter, error)
 	Apply(context.Context, entity.Actor, string, entity.Action, func(bool) (int64, error)) (int64, error)
 }

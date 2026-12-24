@@ -21,19 +21,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: vaibe-os/core
-          ref: 3cffda1ddc980b29b1f85748c3bc3e775157f7b3
+          ref: 10f399ffe369b2e2f1597a01f77f48cba1100201
           path: .test-packages/core
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: vaibe-os/project-management
-          ref: 2fdf86ca343b5235982c0b242ce9a6b56d7bd771
+          ref: 8444a0c306c67812c053c96aa93666cd00513a54
           path: .test-packages/project-management
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: vaibe-os/gitlab
-          ref: f46e7fef477db4ffe95379ffb55d957181cf6dbd
+          ref: 2315489ace3ebd7db927628a6705ec32c4706f54
           path: .test-packages/gitlab
           persist-credentials: false
       - uses: actions/checkout@v7

@@ -298,36 +298,6 @@ func BuildSchemas(root string) error {
 	return appendIgnorePatterns(root, "/.vaibe/var/schemas/")
 }
 
-// ValidateRelayCore uses a standalone core checkout, without creating an instance.
-func ValidateRelayCore(folder string, config any) error {
-	if _, err := readPackageName(folder); err != nil {
-		return err
-	}
-	w, err := os.OpenRoot(folder)
-	if err != nil {
-		return err
-	}
-	defer w.Close()
-	r, err := collectSchemas(w.FS(), []string{"."}, false)
-	if err != nil {
-		return err
-	}
-	b, err := yaml.Marshal(config)
-	if err != nil {
-		return err
-	}
-	var value map[string]any
-	if err = yaml.Unmarshal(b, &value); err != nil {
-		return err
-	}
-	value["schema"] = map[string]any{"kind": "Relay", "version": 1}
-	b, err = yaml.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return r.Validate(b)
-}
-
 // Check the prospective package before replacing its predecessor.
 func preflightSchemas(root, stage, name string) error {
 	w, err := os.OpenRoot(root)

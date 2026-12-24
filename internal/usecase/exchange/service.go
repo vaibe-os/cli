@@ -164,12 +164,12 @@ func (s Service) Join(ctx context.Context, invite, secret string) (entity.Actor,
 	return a, err
 }
 
-func (s Service) History(ctx context.Context, secret string) ([]entity.Letter, error) {
+func (s Service) History(ctx context.Context, secret string, pending bool) ([]entity.Letter, error) {
 	a, _, err := s.authorized(ctx, secret, false)
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.History(ctx, a)
+	return s.Store.History(ctx, a, pending)
 }
 
 func (s Service) Execute(ctx context.Context, secret, key string, x entity.Action) (int64, error) {

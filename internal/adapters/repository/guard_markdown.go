@@ -27,7 +27,7 @@ func checkMarkdown(ctx context.Context, workspace *os.Root, guard entity.Guard) 
 	f := findings{guard: guard}
 	roots := append([]string(nil), guard.Roots...)
 	if guard.Workspace {
-		roots = append(roots, "projects", "knowledge-base", "team")
+		roots = append(roots, "projects", "knowledge-base", "team", "members")
 	}
 	var terms map[string]bool
 	if guard.Check == "glossary-terms" {

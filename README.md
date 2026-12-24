@@ -210,6 +210,7 @@ commands require neither a running server nor a database.
 Open the intended instance folder. Run `vaibe device join` and paste its personal invitation at the hidden prompt. Use `vaibe device status` to check the locally registered project, card and device. Keep invitation links out of commands and shell history. Use HTTPS except on loopback. A lost enrollment response can be retried with the same link within 15 minutes. Revoke a lost device in the panel. Use `vaibe device forget --confirm` to discard the local credential before reconnecting.
 
 ```sh
+vaibe message inbox --pending
 vaibe message inbox
 vaibe message send --to 2 --file request.txt
 vaibe message comment --file question.txt 101
@@ -218,7 +219,7 @@ vaibe message decide --decision accepted --file reason.txt 101
 vaibe message reply --file result.txt 101
 ```
 
-Use actual project and message IDs. Text defaults to standard input. The JSON inbox shows both directions, comments, decisions and linked results. Only `read` marks an entry. Use `rejected` to decline with a reason. The device secret and operation keys stay under `vaibe/devices` in the OS user configuration directory, outside Git, scoped to the absolute instance folder. After a move enroll the new location. No local database is needed.
+Start with `--pending` for routine checks. The [server guide](docs/network.md#device-protocol) describes pending comments and maintainer commands for drafts and links. Use actual project and message IDs. Text defaults to standard input. The JSON inbox shows both directions, comments, decisions and linked results. Only `read` marks an entry. Use `rejected` to decline with a reason. The device secret and operation keys stay under `vaibe/devices` in the OS user configuration directory, outside Git, scoped to the absolute instance folder. After a move enroll the new location. No local database is needed.
 
 Repeating the same operation with identical input on that device reuses its saved UUID, including after a lost response. To intentionally repeat identical content, supply a fresh UUID with `--key` before the positional ID and retain it. To retry from a second device of the same member, supply the original UUID and exact input. Check [the protocol](docs/network.md#device-protocol) on conflict.
 

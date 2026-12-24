@@ -80,6 +80,19 @@ because a commit makes the entry available immediately. The read timestamp is
 the first explicit read by the receiving instance. Decisions and results are
 separate. Clients should retain processed IDs and inspect new comments.
 
+GET /v1/messages/pending selects inbound undecided requests, unread results
+and unread comments before decrypting their text. On open threads a read
+comment remains outstanding until a later outgoing comment on the same thread.
+This is a queue heuristic. Track unresolved points in the task and consult
+full history when reconciling changes.
+
+Use `vaibe message inbox --pending` for routine checks. The unfiltered
+`vaibe message inbox` returns the complete history. Files and stdin preserve
+UTF-8 including their final line endings. Maintainers can run
+`vaibe message publish 101` for a prepared incoming branch or
+`vaibe message link --path projects/Reports/tasks/001-first/vaibe.yaml --revision FULL_SHA --source fixes --issue FIX-1`
+after verifying the target and current main commit.
+
 For each mutation below persist an Idempotency-Key UUID before sending.
 Reuse the same UUID and body for the same operation across a member's devices.
 The server returns an id. A changed request under the same key conflicts.

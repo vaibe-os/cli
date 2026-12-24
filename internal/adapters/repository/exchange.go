@@ -176,8 +176,20 @@ func (s *Exchange) Board(c context.Context, i, uid int64, manage bool) (b entity
 	return
 }
 
-func (s *Exchange) History(c context.Context, a entity.Actor) ([]entity.Letter, error) {
-	rows, e := s.db.Query(c, "SELECT "+delivery+",author,body,coalesce(decision,''),reason,coalesce(decided_by,0) FROM messages WHERE src=$1 OR dst=$1 ORDER BY id", a.Instance)
+func (s *Exchange) History(c context.Context, a entity.Actor, pending bool) ([]entity.Letter, error) {
+	where := "src=$1 OR dst=$1"
+	if pending {
+		// Filter before opening bodies. Reading a question does not answer it.
+		where = `dst=$1 AND (
+          (parent IS NULL AND reply_to IS NULL AND decision IS NULL)
+          OR (reply_to IS NOT NULL AND seen IS NULL)
+          OR (parent IS NOT NULL AND (seen IS NULL OR (
+            EXISTS (SELECT 1 FROM messages root WHERE root.id=m.parent AND root.decision IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM messages answer WHERE answer.parent=m.parent AND answer.src=$1 AND answer.id>m.id)
+          )))
+        )`
+	}
+	rows, e := s.db.Query(c, "SELECT "+delivery+",author,body,coalesce(decision,''),reason,coalesce(decided_by,0) FROM messages m WHERE "+where+" ORDER BY id", a.Instance)
 	if e != nil {
 		return nil, e
 	}

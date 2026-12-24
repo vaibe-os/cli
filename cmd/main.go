@@ -169,8 +169,10 @@ func schemaCommands() []*cli.Command {
 }
 
 func messageCommands() []*cli.Command {
-	commands := []*cli.Command{{Name: "inbox", Usage: "Read conversation history and delivery times without marking anything read", Action: device.Main}}
+	commands := []*cli.Command{{Name: "inbox", Flags: []cli.Flag{&cli.BoolFlag{Name: "pending", Usage: "Fetch open requests, outstanding comments and unread results only"}}, Usage: "Read conversation history and delivery times without marking anything read", Action: device.Main}}
 	for _, spec := range []struct{ name, usage string }{
+		{"link", "Maintainer: add an external issue link to one task at the specified main revision"},
+		{"publish", "Maintainer: open a draft merge request for an existing message branch"},
 		{"send", "Send a message to another project"},
 		{"comment", "Add a comment to a conversation"},
 		{"read", "Mark only this entry as read"},
@@ -178,10 +180,14 @@ func messageCommands() []*cli.Command {
 		{"reply", "Send a result linked to the original message"},
 	} {
 		cmd := &cli.Command{Name: spec.name, Usage: spec.usage, Action: device.Main, Flags: []cli.Flag{&cli.StringFlag{Name: "key", Usage: "Operation UUID shared across devices. The default reuses the saved key for identical input"}}}
-		if spec.name != "read" {
+		if spec.name != "read" && spec.name != "publish" && spec.name != "link" {
 			cmd.Flags = append(cmd.Flags, &cli.StringFlag{Name: "file", Usage: "Text file, or - for stdin", Value: "-"})
 		}
-		if spec.name == "send" {
+		if spec.name == "link" {
+			for _, flag := range []string{"path", "revision", "source", "issue"} {
+				cmd.Flags = append(cmd.Flags, &cli.StringFlag{Name: flag, Required: true})
+			}
+		} else if spec.name == "send" {
 			cmd.Flags = append(cmd.Flags, &cli.IntFlag{Name: "to", Required: true, Usage: "Destination GitLab project ID"})
 		} else {
 			cmd.ArgsUsage = "<id>"

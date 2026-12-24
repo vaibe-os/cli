@@ -77,13 +77,17 @@ func (c Client) Connected() (State, error) {
 	return st, nil
 }
 
-func (c Client) History(ctx context.Context) ([]entity.Letter, error) {
+func (c Client) History(ctx context.Context, pending bool) ([]entity.Letter, error) {
 	st, err := c.Connected()
 	if err != nil {
 		return nil, err
 	}
 	rows := []entity.Letter{}
-	err = c.API.Call(ctx, st.Server, "messages", st.Secret, "", nil, &rows)
+	path := "messages"
+	if pending {
+		path += "/pending"
+	}
+	err = c.API.Call(ctx, st.Server, path, st.Secret, "", nil, &rows)
 	if rows == nil {
 		rows = []entity.Letter{}
 	}
@@ -101,7 +105,12 @@ func (c Client) Execute(ctx context.Context, a entity.Action, key string) (int64
 		if a.To <= 0 || a.To == st.Member.Instance {
 			return 0, "", errors.New("choose another project ID with --to")
 		}
-	case "comment", "read", "decide", "reply":
+	case "link":
+		if a.Path == "" || a.Revision == "" || a.Source == "" || a.Issue == "" {
+			return 0, "", errors.New("provide path, revision, source and issue")
+		}
+		path = "link"
+	case "comment", "read", "decide", "reply", "publish":
 		if a.ID <= 0 {
 			return 0, "", errors.New("provide a positive message ID")
 		}
@@ -112,7 +121,7 @@ func (c Client) Execute(ctx context.Context, a entity.Action, key string) (int64
 	if a.Kind == "decide" && a.Decision != "accepted" && a.Decision != "rejected" {
 		return 0, "", errors.New("use --decision accepted or --decision rejected")
 	}
-	if a.Kind != "read" && (strings.TrimSpace(a.Text) == "" || len(a.Text) > 65536) {
+	if a.Kind != "read" && a.Kind != "link" && a.Kind != "publish" && (strings.TrimSpace(a.Text) == "" || len(a.Text) > 65536) {
 		return 0, "", errors.New("provide 1 to 65536 bytes of text on stdin or with --file")
 	}
 	if key == "" {

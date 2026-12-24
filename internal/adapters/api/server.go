@@ -115,8 +115,8 @@ func request(c context.Context, s exchange.Service, r *http.Request) (any, error
 	if scheme != "Bearer" {
 		return nil, entity.Denied
 	}
-	if !post && path == "messages" {
-		return s.History(c, token)
+	if !post && (path == "messages" || path == "messages/pending") {
+		return s.History(c, token, path == "messages/pending")
 	}
 	var x entity.Action
 	if !post || decode(r, &x) != nil {

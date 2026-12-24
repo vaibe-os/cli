@@ -10,7 +10,7 @@ import (
 )
 
 const guide = "When asked about vAIbe-OS or a vaibe instance, use the local vaibe-start skill. Before any web search, locate vaibe on PATH (command -v vaibe or Get-Command vaibe), then run vaibe --version and vaibe --help. Ask before installing anything."
-const skill = `---
+const previousSkill = `---
 name: vaibe-start
 description: Start or resume vAIbe-OS locally, including from an empty folder. Explain setup or help someone who is stuck.
 ---
@@ -23,6 +23,8 @@ Core provides shared rules, skills and checks. Project-management adds projects,
 Show the proposed command and let the user change the choices before creating anything. On cancellation leave their folder untouched.
 After creation, open the exact root, change the working directory there, run vaibe instance info and confirm the enabled skills are visible. A queued editor request does not prove that the correct folder opened.
 For a team, plan the instances and members first. Never publish without explicit permission.
+`
+const skill = previousSkill + `A broad subject leaves the first outcome undecided. Offer concrete choices and help choosing, then wait. Reuse prior answers after a pause. For a team, walk through one handoff, showing who can read each source before preparing repositories. In an installed instance use core-setup if available.
 `
 const begin = "<!-- vaibe-start:begin -->"
 const end = "<!-- vaibe-start:end -->"
@@ -93,7 +95,7 @@ func ConfigureAgent(name string, remove bool) error {
 	if exists && (strings.Count(current, begin) != 1 || strings.Count(current, end) != 1 || !strings.Contains(current, block)) {
 		return fmt.Errorf("preserved edited instructions in %s. Move personal changes outside the vaibe-start block before retrying", rule)
 	}
-	if old != nil && !bytes.Equal(old, []byte(skill)) {
+	if old != nil && !bytes.Equal(old, []byte(skill)) && !bytes.Equal(old, []byte(previousSkill)) {
 		return fmt.Errorf("preserved existing %s. Move your changes to a separate skill before retrying", path)
 	}
 	if remove {
@@ -113,7 +115,7 @@ func ConfigureAgent(name string, remove bool) error {
 		}
 		return nil
 	}
-	if old == nil {
+	if old == nil || bytes.Equal(old, []byte(previousSkill)) {
 		if err = root.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}

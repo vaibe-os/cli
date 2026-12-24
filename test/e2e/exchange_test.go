@@ -418,10 +418,16 @@ func TestExchange(t *testing.T) {
 		t.Fatal("duplicate across devices")
 	}
 	sender("", "message", "read", id(query))
+	if !strings.Contains(sender("", "message", "inbox", "--pending"), "details?") {
+		t.Fatal("lost unanswered question")
+	}
 	answer := sender("reproduction", "message", "comment", rootID)
 	receiver("", "message", "read", rootID)
 	second("", "message", "read", id(answer))
 	receiver("taking this", "message", "decide", "--decision", "accepted", rootID)
+	if strings.Contains(receiver("", "message", "inbox", "--pending"), "R-104") {
+		t.Fatal("reopened accepted message")
+	}
 	result := second("fixed", "message", "reply", rootID)
 	if result != second("fixed", "message", "reply", rootID) {
 		t.Fatal("duplicate reply")
@@ -435,6 +441,24 @@ func TestExchange(t *testing.T) {
 		if item.Read == nil || item.Delivered.IsZero() || item.Sent.IsZero() {
 			t.Fatal("missing status")
 		}
+	}
+	doc := "|name|value|\r\n|---|---|\r\n|a|42|\r\n"
+	file := filepath.Join(t.TempDir(), "doc.md")
+	check(t, os.WriteFile(file, []byte(doc), 0600))
+	next := id(sender("", "message", "send", "--to", "2", "--file", file))
+	pending := func() string { return receiver("", "message", "inbox", "--pending") }
+	var records []entity.Letter
+	check(t, json.Unmarshal([]byte(pending()), &records))
+	if len(records) == 0 || records[len(records)-1].Text != doc {
+		t.Fatal("document changed")
+	}
+	receiver("declined", "message", "decide", "--decision", "rejected", next)
+	if strings.Contains(pending(), "|name|") || !strings.Contains(receiver("", "message", "inbox"), "|name|") {
+		t.Fatal("wrong history scope")
+	}
+	sender("amended", "message", "comment", next)
+	if !strings.Contains(pending(), "amended") {
+		t.Fatal("lost correction")
 	}
 	ctx, cancel := context.WithTimeout(c, time.Second)
 	defer cancel()

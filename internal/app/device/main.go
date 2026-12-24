@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/term"
@@ -24,7 +23,7 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 	var a entity.Action
 	a.Kind = cmd.Name
 	switch cmd.Name {
-	case "read", "comment", "decide", "reply":
+	case "read", "comment", "decide", "reply", "publish":
 		id, err := strconv.ParseInt(cmd.Args().First(), 10, 64)
 		if err != nil || id <= 0 || cmd.NArg() != 1 {
 			return errors.New("provide one positive message ID")
@@ -89,17 +88,22 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 		}
 		return store.Forget()
 	case "inbox":
-		rows, e := c.History(ctx)
+		rows, e := c.History(ctx, cmd.Bool("pending"))
 		if e != nil {
 			return e
 		}
 		return out.Encode(rows)
+	case "link":
+		a.Path = cmd.String("path")
+		a.Source = cmd.String("source")
+		a.Issue = cmd.String("issue")
+		a.Revision = cmd.String("revision")
 	case "send":
 		a.To = int64(cmd.Int("to"))
 	case "decide":
 		a.Decision = cmd.String("decision")
 	}
-	if cmd.Name != "read" {
+	if cmd.Name != "read" && cmd.Name != "link" && cmd.Name != "publish" {
 		var in io.Reader = cmd.Reader
 		if name := cmd.String("file"); name != "" && name != "-" {
 			f, e := os.Open(name)
@@ -118,7 +122,7 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 		if !utf8.Valid(data) {
 			return errors.New("use a UTF-8 message file")
 		}
-		a.Text = strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+		a.Text = string(data)
 	}
 	id, key, err := c.Execute(ctx, a, cmd.String("key"))
 	if err != nil {
