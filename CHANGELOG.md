@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-24
+
 ### Changed
 
 - Start instance creation with interactive choices in Codex and Claude Code. Include the CLI command and flag reference in the global startup instructions and upgrade unmodified v0.2.0 profiles on repeat agent install.
