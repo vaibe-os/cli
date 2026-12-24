@@ -182,23 +182,10 @@ install_vaibe() {
   fi
   "${install[@]}"
   hash -r
-  local binary=/usr/bin/vaibe selected
+  local binary=/usr/bin/vaibe
   if [[ "$asset" == *.pkg ]]; then binary=/usr/local/bin/vaibe; fi
   printf 'Installed %s. Current PATH selects %s\n' "$binary" "$(command -v vaibe || echo 'no vaibe')"
   "$binary" --version
-  if "$binary" --help | grep -E "^[[:space:]]+agent[[:space:]]" >/dev/null; then
-    printf 'Optional user setup: vaibe agent install codex claude\n'
-    if [[ -t 1 && -r /dev/tty ]]; then
-      printf 'Add startup instructions and a skill for codex, claude or both? [skip] '
-      if read -r selected </dev/tty; then
-        case "$selected" in
-          both) "$binary" agent install codex claude ;;
-          codex|claude) "$binary" agent install "$selected" ;;
-          *) printf 'User settings unchanged.\n' ;;
-        esac
-      fi
-    fi
-  fi
 }
 
 install_vaibe "$@"

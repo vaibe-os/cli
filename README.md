@@ -70,6 +70,34 @@ vaibe --help
 
 If the wrong executable starts, check `command -v vaibe` or `Get-Command vaibe`. For team work look for `device` and `message`. If a development branch package is unavailable or out of date, [build from source](#build-from-source) and use `bin/vaibe` from that checkout.
 
+### Optional user setup
+
+The commands above install the CLI without changing agent profiles. If you want an agent to recognize vAIbe-OS in an empty folder, run one of these commands **after** installation, as your regular user. Skip this step if you only need the CLI.
+
+**Codex**
+
+```sh
+vaibe agent install codex
+```
+
+**Claude Code**
+
+```sh
+vaibe agent install claude
+```
+
+**Both profiles**
+
+```sh
+vaibe agent install codex claude
+```
+
+This adds a marked instruction and the `vaibe-start` skill to the selected user profiles (`CODEX_HOME` or `~/.codex`, `CLAUDE_CONFIG_DIR` or `~/.claude`). Open a new session in an empty folder and ask the agent to start vAIbe-OS locally. It should check the CLI version and help first. Instance harnesses are selected separately.
+
+To undo the setup, run `vaibe agent remove codex` or `vaibe agent remove claude`. Personal text outside the block stays intact. A modified block or skill stops the change so you can save your edits.
+
+The offline Windows installer bundled in the v0.2.0 ZIP still asks about agent setup. Press Enter there to skip it.
+
 ## Try a personal task
 
 Use Git and a Codex-enabled editor. From a parent directory, create a new folder with the v0.2.0 packages. No server is required.
@@ -103,16 +131,6 @@ Use **v0.2.0**. Start with one question and two projects, Support and Engineerin
 See [message commands](#connect-instances) for clarification, retries and revocation.
 
 ## More installation options
-
-### Optional user setup
-
-The interactive installer offers Codex, Claude Code, both or neither. You can also choose later.
-
-```sh
-vaibe agent install codex
-```
-
-Open a new session in an empty folder. Ask the agent to start vAIbe-OS locally. It should find the executable and check its version and help before looking online. A marked instruction and the `vaibe-start` skill live in the chosen user profile (`CODEX_HOME` or `~/.codex`, `CLAUDE_CONFIG_DIR` or `~/.claude`). Run `vaibe agent remove codex` to undo this, or use `claude` for Claude Code. Personal text outside the block stays intact. A modified block or skill stops the change so you can save your edits. Instance harnesses are selected separately.
 
 ### Manual downloads
 

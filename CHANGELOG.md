@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Finish CLI installation without prompting for an agent or modifying user profiles. Run `vaibe agent install` separately with the desired profile names. Show full examples in CLI help and on missing or invalid arguments.
+
 ## [0.2.0] — 2026-12-24
 
 ### Added
