@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"vaibe-os/cli/internal/app/overview"
 
 	"github.com/urfave/cli/v3"
 
@@ -32,7 +33,7 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	if err = repository.BuildSchemas(root); err != nil {
-		return fmt.Errorf("package installed, schema build failed: %w", err)
+		return fmt.Errorf("package installed, schema build failed: %w. Resolve the schema conflict, then run vaibe schema build and vaibe harness install", err)
 	}
 	if err := harness.InstallIfEnabled(start); err != nil {
 		return &HarnessInstallError{Err: err}
@@ -53,14 +54,17 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 	} else {
 		_, err = fmt.Fprintf(cmd.Writer, "Packages installed. Updated instructions for %s.\n", strings.Join(enabled, ", "))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return overview.Show(cmd.Writer, root, false)
 }
 
 // HarnessInstallError reports a generation failure after dependencies have been installed.
 type HarnessInstallError struct{ Err error }
 
 func (e *HarnessInstallError) Error() string {
-	return "package installation succeeded, but harness installation failed: " + e.Err.Error()
+	return "package installation succeeded, but harness installation failed: " + e.Err.Error() + ". Preserve any edited files, resolve the conflict and run vaibe harness install"
 }
 
 func (e *HarnessInstallError) Unwrap() error { return e.Err }

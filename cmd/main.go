@@ -6,9 +6,13 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"vaibe-os/cli/internal/app/overview"
+	"vaibe-os/cli/internal/app/publication"
 
 	"github.com/urfave/cli/v3"
 
+	"vaibe-os/cli/internal/app/agent"
+	"vaibe-os/cli/internal/app/device"
 	"vaibe-os/cli/internal/app/harness"
 	"vaibe-os/cli/internal/app/installpackage"
 	"vaibe-os/cli/internal/app/instanceguards"
@@ -37,9 +41,29 @@ func newApp(interactive bool) *cli.Command {
 		Usage:   "Command-line interface for vAIbe OS",
 		Version: version,
 		Commands: []*cli.Command{
+			{Name: "repository", Usage: "Prepare and publish instance repositories", Commands: []*cli.Command{
+				{Name: "init", Usage: "Initialize standalone local Git repositories without staging or publishing", ArgsUsage: "<folder> [folders...]", Action: publication.Main},
+				{Name: "publish", Usage: "Preview a private project and publish the committed main branch after approval", ArgsUsage: "<folder> <https-url>", Action: publication.Main, Flags: []cli.Flag{
+					&cli.StringFlag{Name: "provider", Required: true, Usage: "github, gitlab or gitea"},
+					&cli.StringFlag{Name: "login", Usage: "Name of the configured tea login for Gitea"},
+					&cli.BoolFlag{Name: "existing", Usage: "Verify an already created project instead of creating one"},
+					&cli.BoolFlag{Name: "confirm", Usage: "User approved creating a private project and pushing local main"},
+				}},
+			}},
+			{Name: "device", Usage: "Connect this instance folder to the team server", Commands: []*cli.Command{
+				{Name: "join", Usage: "Read a private invitation from hidden input or stdin", Action: device.Main},
+				{Name: "status", Usage: "Show the local device, project ID and member card", Action: device.Main},
+				{Name: "forget", Usage: "Forget local access after revocation on the server", Flags: []cli.Flag{&cli.BoolFlag{Name: "confirm", Usage: "Remove the local device credential"}}, Action: device.Main},
+			}},
+			{Name: "message", Usage: "Exchange messages through the team server", Commands: messageCommands()},
 			{
-				Name: "run", Usage: "Run installed package scripts", SkipFlagParsing: true, HideHelp: true, Action: run.Main,
-			}, {Name: "schema", Usage: "Inspect installed manifest schemas", Commands: schemaCommands()}, {
+				Name: "agent", Usage: "Set up local CLI discovery for selected user profiles", Commands: []*cli.Command{
+					{Name: "install", Usage: "Add startup instructions and the vaibe-start skill for codex or claude", ArgsUsage: "<agent> [agent]", Action: agent.Main},
+					{Name: "remove", Usage: "Remove unmodified startup instructions and skill", ArgsUsage: "<agent> [agent]", Action: agent.Main},
+				}},
+			{Name: "run", Usage: "Run installed package scripts", SkipFlagParsing: true, HideHelp: true, Action: run.Main},
+			{Name: "schema", Usage: "Inspect installed manifest schemas", Commands: schemaCommands()},
+			{
 				Name: "server", Usage: "Serve the team API and web panel", Action: server.Main,
 				Flags: []cli.Flag{&cli.StringFlag{Name: "listen", Value: "127.0.0.1:8434", Usage: "HTTP bind address behind TLS"}, &cli.StringFlag{Name: "data", Value: "./server-data", Usage: "Persistent checkout directory"}, &cli.BoolFlag{Name: "recovery", Usage: "Disable writes while reconciling backups"}},
 			}, {
@@ -57,6 +81,7 @@ func newApp(interactive bool) *cli.Command {
 				Name:  "package",
 				Usage: "Manage vAIbe OS packages",
 				Commands: []*cli.Command{
+					{Name: "list", Usage: "Show installed versions and revisions offline", Action: overview.Main},
 					{
 						Name:      "install",
 						Usage:     "Install missing dependencies or add a package",
@@ -69,6 +94,7 @@ func newApp(interactive bool) *cli.Command {
 				Name:  "instance",
 				Usage: "Manage vAIbe OS instances",
 				Commands: []*cli.Command{
+					{Name: "info", Usage: "Show the instance root, enabled agents, skills and next step", Action: overview.Main},
 					{
 						Name:  "guards",
 						Usage: "Check instance invariants without changing files",
@@ -81,6 +107,7 @@ func newApp(interactive bool) *cli.Command {
 					{
 						Name:                      "new",
 						Usage:                     "Create a vAIbe OS instance",
+						Description:               overview.Choices + "\nExample: vaibe instance new --harness codex --package project-management work",
 						DisableSliceFlagSeparator: true,
 						ArgsUsage:                 "<folder>",
 						Flags: []cli.Flag{
@@ -102,6 +129,15 @@ func newApp(interactive bool) *cli.Command {
 		},
 	}
 
+	if !interactive {
+		// Keep credentials, stdin and user or host changes in the normal CLI.
+		for _, group := range app.Commands {
+			switch group.Name {
+			case "device", "message", "repository", "agent":
+				group.Hidden = true
+			}
+		}
+	}
 	if interactive {
 		app.Commands = append(app.Commands, &cli.Command{
 			Name: "tui", Usage: "Run vaibe in an interactive terminal",
@@ -126,6 +162,32 @@ func schemaCommands() []*cli.Command {
 		cmd := &cli.Command{Name: spec.name, Usage: spec.usage, Action: schema.Main, Flags: []cli.Flag{&cli.StringFlag{Name: "format", Value: "yaml", Usage: "yaml or json"}}}
 		if spec.name == "migrate" {
 			cmd.Flags = append(cmd.Flags, &cli.BoolFlag{Name: "apply", Usage: "Write validated changes"})
+		}
+		commands = append(commands, cmd)
+	}
+	return commands
+}
+
+func messageCommands() []*cli.Command {
+	commands := []*cli.Command{{Name: "inbox", Usage: "Read conversation history and delivery times without marking anything read", Action: device.Main}}
+	for _, spec := range []struct{ name, usage string }{
+		{"send", "Send a message to another project"},
+		{"comment", "Add a comment to a conversation"},
+		{"read", "Mark only this entry as read"},
+		{"decide", "Accept or reject an incoming message with a reason"},
+		{"reply", "Send a result linked to the original message"},
+	} {
+		cmd := &cli.Command{Name: spec.name, Usage: spec.usage, Action: device.Main, Flags: []cli.Flag{&cli.StringFlag{Name: "key", Usage: "Operation UUID shared across devices. The default reuses the saved key for identical input"}}}
+		if spec.name != "read" {
+			cmd.Flags = append(cmd.Flags, &cli.StringFlag{Name: "file", Usage: "Text file, or - for stdin", Value: "-"})
+		}
+		if spec.name == "send" {
+			cmd.Flags = append(cmd.Flags, &cli.IntFlag{Name: "to", Required: true, Usage: "Destination GitLab project ID"})
+		} else {
+			cmd.ArgsUsage = "<id>"
+		}
+		if spec.name == "decide" {
+			cmd.Flags = append(cmd.Flags, &cli.StringFlag{Name: "decision", Required: true, Usage: "accepted or rejected"})
 		}
 		commands = append(commands, cmd)
 	}

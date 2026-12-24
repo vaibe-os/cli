@@ -2,8 +2,10 @@ package packageinstall
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -60,7 +62,46 @@ func (Installer) Install(ctx context.Context, source entity.PackageSource, desti
 		if relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 			return errors.New("instance folder must be outside the local package")
 		}
-		return os.CopyFS(destination, packageFS{os.DirFS(root)})
+		if err := os.CopyFS(destination, packageFS{os.DirFS(root)}); err != nil {
+			return err
+		}
+		// A local source can include uncommitted changes. Identify the copied files.
+		h := sha256.New()
+		err = filepath.WalkDir(destination, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(destination, path)
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "%s\x00%d\x00%d\x00", filepath.ToSlash(rel), info.Mode()&(os.ModeType|0111), info.Size())
+			if !info.Mode().IsRegular() {
+				if info.Mode()&os.ModeSymlink == 0 {
+					return fmt.Errorf("unsupported file %s", rel)
+				}
+				link, e := os.Readlink(path)
+				if e == nil {
+					fmt.Fprint(h, link)
+				}
+				return e
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			_, err = io.Copy(h, file)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return recordRevision(destination, fmt.Sprintf("local sha256:%x", h.Sum(nil)))
 	}
 
 	args := []string{"clone", "--depth", "1", "--no-local"}
@@ -75,7 +116,23 @@ func (Installer) Install(ctx context.Context, source entity.PackageSource, desti
 		}
 		return fmt.Errorf("git clone: %w", err)
 	}
+	head, err := exec.CommandContext(ctx, "git", "-C", destination, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return fmt.Errorf("identify package revision: %w", err)
+	}
+	if err = recordRevision(destination, strings.TrimSpace(string(head))); err != nil {
+		return err
+	}
 	return os.RemoveAll(filepath.Join(destination, ".git"))
+}
+
+func recordRevision(dir, value string) error {
+	f, err := os.OpenFile(filepath.Join(dir, ".vaibe-package-revision"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, value)
+	return errors.Join(err, f.Close())
 }
 
 type packageFS struct {

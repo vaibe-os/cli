@@ -2,9 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Choose Codex or Claude Code startup help, review settings before creation and inspect the active root, skills and installed revisions.
+- Prepare local Git repositories and preview private publication through GitHub, GitLab or Gitea CLIs.
+- Join a device from a private link and use the team API for messages, comments, read receipts, decisions and linked results.
+
 ### Changed
 
-- Replace relay, team and mailbox processes with one PostgreSQL-backed server, encrypted discussions, scoped devices and a status panel. The old SQLite files and commands are not supported. Client command integration is pending.
+- Replace relay, team and mailbox processes with one PostgreSQL-backed server, encrypted discussions, scoped devices and a status panel. The old SQLite files and commands are not supported.
+- Report skipped Git checks separately from completed checks and execution errors.
 
 ## [0.1.0] — 2026-12-23
 

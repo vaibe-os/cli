@@ -18,8 +18,39 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-      - name: Run Go tests
-        run: make test
+      - uses: actions/checkout@v7
+        with:
+          repository: vaibe-os/core
+          ref: 3cffda1ddc980b29b1f85748c3bc3e775157f7b3
+          path: .test-packages/core
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: vaibe-os/project-management
+          ref: 2fdf86ca343b5235982c0b242ce9a6b56d7bd771
+          path: .test-packages/project-management
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: vaibe-os/gitlab
+          ref: f46e7fef477db4ffe95379ffb55d957181cf6dbd
+          path: .test-packages/gitlab
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: vaibe-os/youtrack
+          ref: dddd21c07426e8d63a994badc3f0a2798b84df5f
+          path: .test-packages/youtrack
+          persist-credentials: false
+      - name: Run Go tests with the package sources
+        env:
+          VAIBE_TEST_PACKAGES: ${{ github.workspace }}/.test-packages
+          GOFLAGS: -v
+        run: |
+          for package in core project-management gitlab youtrack; do
+            git -C "$VAIBE_TEST_PACKAGES/$package" log -1 --format="$package %H"
+          done
+          make test
       - name: Test server with PostgreSQL
         run: make test-server
 
@@ -35,5 +66,7 @@ jobs:
           cache-dependency-path: go.sum
       - name: Exercise the CLI with a custom core and local extension
         run: go test ./cmd -run '^TestKodikRecovery$' -count=1
+      - name: Verify setup and removal inside temporary agent profiles
+        run: go test ./internal/adapters/repository -run '^TestAgentScope$' -count=1
       - name: Install and refresh native harness files on Windows
         run: go test ./internal/adapters/repository -run '^TestNativeHarnessWindowsPaths$' -count=1

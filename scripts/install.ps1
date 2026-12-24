@@ -33,6 +33,22 @@ function Install-VaibeBinary([string] $Source) {
     }
 
     Write-Output "Installed vaibe at $destination"
+    & $destination --version
+    $selected = Get-Command vaibe -ErrorAction SilentlyContinue
+    if ($selected) { Write-Output "Current PATH selects $($selected.Source)" }
+    if ((& $destination --help) -match '^\s+agent\s+') {
+        Write-Output 'Optional user setup: vaibe agent install codex claude'
+        if (-not $env:CI -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+            $choice = Read-Host 'Add startup instructions and a skill for codex, claude or both? [skip]'
+            switch ($choice) {
+                'both' { & $destination agent install codex claude }
+                'codex' { & $destination agent install codex }
+                'claude' { & $destination agent install claude }
+                default { Write-Output 'User settings unchanged.' }
+            }
+            if ($LASTEXITCODE -ne 0) { throw 'Check the agent files and retry vaibe agent install.' }
+        }
+    }
 }
 
 # The same installer is included in the ZIP for offline installation.

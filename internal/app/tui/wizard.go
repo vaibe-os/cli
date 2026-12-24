@@ -93,10 +93,8 @@ func (m *model) finishTaskStep(result finished) tea.Cmd {
 	m.status = "Completed"
 	if step.summary != "" {
 		m.output.SetContent(step.summary)
-		m.output.GotoTop()
-	} else if step.link {
-		m.output.GotoTop()
 	}
+	m.output.GotoTop()
 	return nil
 }
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"path/filepath"
+
 	"slices"
 	"strings"
 
@@ -24,7 +24,7 @@ func setupMenu(advanced *command, directory string) *command {
 		root, _ := (repository.Instances{}).Find(directory)
 		return taskGroup("Configure this instance", "", harnessMenu(root), packagesMenu(root), &browser)
 	default:
-		return taskGroup("Set up vAIbe-OS", "", instanceSetup(directory))
+		return taskGroup("Set up vAIbe-OS", "", instanceSetup())
 	}
 }
 
@@ -44,13 +44,13 @@ func packageNames() []string {
 	return names
 }
 
-func instanceSetup(directory string) *command {
+func instanceSetup() *command {
 	const title = "Create an instance"
-	return taskForm(title, "Create a workspace and choose its tools", []field{
+	form := taskForm(title, "Create a workspace and choose its tools", []field{
 		{label: "Instance folder", usage: "Choose a name or path for the new folder.", required: true},
 		{label: "Instance name", usage: "Press Enter to use the folder name.", prompt: true},
 		{label: "Choose AI harnesses", name: "harness", kind: listFlag, choices: harness.Available()},
-		{label: "Choose packages", name: "package", kind: listFlag, choices: packageNames()},
+		{label: "Choose packages", usage: "Core includes rules, skills and checks. Add project-management for projects, tasks and plans now or later. To move, keep the manifest, files and access to package sources.", name: "package", kind: listFlag, choices: packageNames()},
 	}, func(m *model) tea.Cmd {
 		folder := strings.TrimSpace(m.values[0].text)
 		args := []string{"vaibe", "instance", "new"}
@@ -63,13 +63,11 @@ func instanceSetup(directory string) *command {
 		for _, source := range m.values[3].items {
 			args = append(args, "--package="+source)
 		}
-		path := folder
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(directory, path)
-		}
-		return m.startTask(title, taskStep{label: "create the instance", args: append(args, "--", folder),
-			summary: "Instance created at\n" + singleLine(filepath.Clean(path)) + "\n\nOpen that folder to configure the instance."})
+		return m.startTask(title, taskStep{label: "create the instance", args: append(args, "--", folder)})
 	})
+	form.review = true
+	form.path = []string{"vaibe", "instance", "new"}
+	return form
 }
 
 func harnessMenu(root string) *command {
@@ -158,7 +156,7 @@ func packagesMenu(root string) *command {
 		return content, err
 	})
 	installed := dynamicGroup("Installed packages", "View packages available in this instance", func(context.Context) (taskMenuContent, error) {
-		names, err := repository.InstalledPackageNames(root)
+		names, err := repository.PackageVersions(root)
 		if err == nil && len(names) == 0 {
 			names = []string{"No packages installed."}
 		}

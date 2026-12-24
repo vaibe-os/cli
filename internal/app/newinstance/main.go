@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
+	"vaibe-os/cli/internal/app/overview"
 
 	"github.com/urfave/cli/v3"
 
@@ -19,7 +21,7 @@ import (
 
 func Main(ctx context.Context, cmd *cli.Command) error {
 	if cmd.NArg() != 1 || strings.TrimSpace(cmd.Args().First()) == "" {
-		return errors.New("usage: vaibe instance new [options] <folder>")
+		return errors.New("usage: vaibe instance new [options] <folder>\nChoose a new folder. Example: vaibe instance new --harness codex --package project-management work\n" + overview.Choices + "\nReview options with vaibe instance new --help or vaibe tui")
 	}
 	harnesses := cmd.StringSlice("harness")
 	packages := cmd.StringSlice("package")
@@ -35,7 +37,7 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 	}
 	instances := repository.Instances{}
 	installer := packageinstall.Installer{}
-	return instance.Create(ctx, instances, installer, cmd.Args().First(), cmd.String("name"), cmd.String("core"),
+	err := instance.Create(ctx, instances, installer, cmd.Args().First(), cmd.String("name"), cmd.String("core"),
 		func(ctx context.Context, start, root string) error {
 			for _, source := range packages {
 				err := install.InstallAt(ctx, instances, repository.Packages{Installer: installer}, root, start, source)
@@ -56,4 +58,12 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 			}
 			return nil
 		})
+	if err != nil {
+		return fmt.Errorf("%w. Check the source and choose an unused folder. For an existing instance run vaibe instance info inside it", err)
+	}
+	root, err := filepath.Abs(cmd.Args().First())
+	if err != nil {
+		return err
+	}
+	return overview.Show(cmd.Writer, root, false)
 }

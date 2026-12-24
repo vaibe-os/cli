@@ -44,6 +44,7 @@ type command struct {
 	load        func(context.Context) (taskMenuContent, error)
 	heading     string
 	confirm     string
+	review      bool
 }
 
 var arguments = regexp.MustCompile(`\[[^ ]+\]|[^ ]+`)

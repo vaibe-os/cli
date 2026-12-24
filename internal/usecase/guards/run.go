@@ -2,6 +2,7 @@ package guards
 
 import (
 	"context"
+	"errors"
 
 	"vaibe-os/cli/internal/entity"
 )
@@ -16,6 +17,7 @@ type Checks interface {
 }
 
 type Report struct {
+	Skipped   []CheckResult         `json:"skipped,omitempty"`
 	ChecksRun int                   `json:"checks_run"`
 	Findings  []entity.GuardFinding `json:"findings"`
 	Errors    []entity.GuardError   `json:"errors"`
@@ -23,6 +25,7 @@ type Report struct {
 }
 
 type CheckResult struct {
+	Reason   string `json:"reason,omitempty"`
 	Guard    string `json:"guard"`
 	Check    string `json:"check,omitempty"`
 	Path     string `json:"path"`
@@ -64,7 +67,12 @@ func Run(ctx context.Context, instances Instances, checks Checks, start string) 
 			Guard: guard.ID, Check: guard.Check, Path: guard.ManifestPath, Findings: len(findings),
 			Status: "passed",
 		}
-		if err != nil {
+		var skip entity.GuardSkipped
+		if errors.As(err, &skip) {
+			result.Status = "skipped"
+			result.Reason = skip.Error()
+			report.Skipped = append(report.Skipped, result)
+		} else if err != nil {
 			result.Status = "incomplete"
 			report.Errors = append(report.Errors, entity.GuardError{Guard: guard.ID, Path: guard.ManifestPath, Message: err.Error()})
 		} else {
@@ -77,6 +85,14 @@ func Run(ctx context.Context, instances Instances, checks Checks, start string) 
 						break
 					}
 				}
+			}
+		}
+		if err == nil {
+			switch guard.Check {
+			case "portable-paths":
+				result.Reason = "Git index in this folder only. Untracked files are excluded."
+			case "knowledge-deletions":
+				result.Reason = "Tracked knowledge compared with HEAD in this worktree."
 			}
 		}
 		report.Checks = append(report.Checks, result)

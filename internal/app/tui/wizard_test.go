@@ -121,6 +121,9 @@ func TestPackageMenusUseCurrentInstalledDependencies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(dir, ".vaibe", "packages", "core", "vaibe.yaml"), []byte("name: core\nversion: 0.1.0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	menu := packagesMenu(dir)
 	add := menu.child("Add a package").load
 	installed := menu.child("Installed packages").load
@@ -142,7 +145,7 @@ func TestPackageMenusUseCurrentInstalledDependencies(t *testing.T) {
 			t.Fatalf("Installed packages = %v, %v; want %v", installedMenu.notes, err, wantInstalled)
 		}
 	}
-	check([]string{"project-management", "gitlab", "youtrack", "Enter a package source"}, []string{"core"})
+	check([]string{"project-management", "gitlab", "youtrack", "Enter a package source"}, []string{"core 0.1.0 (unrecorded revision)"})
 
 	projectDir := filepath.Join(dir, ".vaibe", "packages", "project-management")
 	if err := os.Mkdir(projectDir, 0o755); err != nil {
@@ -151,7 +154,10 @@ func TestPackageMenusUseCurrentInstalledDependencies(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projectDir, ".vaibe-package-source"), []byte(projectManager), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	check([]string{"gitlab", "youtrack", "Enter a package source"}, []string{"core", "project-management"})
+	if err := os.WriteFile(filepath.Join(projectDir, "vaibe.yaml"), []byte("name: project-management\nversion: 0.2.0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"gitlab", "youtrack", "Enter a package source"}, []string{"core 0.1.0 (unrecorded revision)", "project-management 0.2.0 (unrecorded revision)"})
 }
 
 func finishWizardCommand(m *model, cmd tea.Cmd) tea.Cmd {

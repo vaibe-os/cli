@@ -12,14 +12,21 @@ See [package schemas and migration](docs/package-schemas.md) for the new core fi
 
 Supports Debian or Ubuntu amd64 and macOS Apple Silicon.
 
+Latest stable release
+
 ```sh
-# Latest stable release
 curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash
+```
 
-# Install a specific release
+Install a specific release
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision v0.1.0
+```
 
-# Install the current build of a branch
+Install the current build of a branch
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision main
 ```
 
@@ -27,18 +34,37 @@ curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.s
 
 Run in PowerShell.
 
+Latest stable release
+
 ```powershell
-# Latest stable release
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1)))
+```
 
-# Install a specific release
+Install a specific release
+
+```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision v0.1.0
+```
 
-# Install the current build of a branch
+Install the current build of a branch
+
+```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision main
 ```
 
 Run `vaibe --version` to check the installed version.
+
+The steps below describe the current `main` build. The v0.1.0 release predates the team server and startup commands. Compare the installed path with `command -v vaibe` or `Get-Command vaibe` if two installations coexist.
+
+### Optional user setup
+
+The interactive installer offers Codex, Claude Code, both or neither. You can also choose later.
+
+```sh
+vaibe agent install codex
+```
+
+Open a new session in an empty folder. Ask the agent to start vAIbe-OS locally. It should find the executable and check its version and help before looking online. A marked instruction and the `vaibe-start` skill live in the chosen user profile (`CODEX_HOME` or `~/.codex`, `CLAUDE_CONFIG_DIR` or `~/.claude`). Run `vaibe agent remove codex` to undo this, or use `claude` for Claude Code. Personal text outside the block stays intact. A modified block or skill stops the change so you can save your edits. Instance harnesses are selected separately.
 
 ### Manual downloads
 
@@ -78,7 +104,7 @@ make test
 vaibe tui
 ```
 
-Choose **Create an instance** in an ordinary directory. In an instance,
+Choose **Create an instance** in an ordinary directory. Review the folder, name, agents and packages. Select a field to edit it, press Esc to cancel or choose **Create instance** to write the files. In an instance,
 use **Harnesses**, **Packages** or **Advanced**. Team setup lives in the web panel.
 
 Use the arrow keys to choose an action and **Enter** to continue. Use **Esc**
@@ -93,6 +119,8 @@ vaibe instance new my-instance
 vaibe instance new --harness cursor --harness codex --package project-management my-workspace
 vaibe instance new --name "My Workspace" --core ../core my-workspace
 ```
+
+Core supplies shared skills, rules and checks. Add `project-management` for projects, tasks, people and plans now or later. Open the exact folder printed on success. Run `vaibe instance info` in its terminal to verify the root, agents, available skills and a first prompt. When moving the workspace, keep your data, the manifest and access to its package sources. In a clone run `vaibe package install` from the root to restore missing files.
 
 Run `instance new` with a folder that does not exist yet. The instance name defaults to the
 folder name. The default core dependency is
@@ -137,6 +165,8 @@ The package's own `vaibe.yaml` supplies its name under `.vaibe/packages/`.
 Relative sources in the manifest are resolved from the instance root. When
 adding a package, the path you enter is relative to your current directory.
 
+Run `vaibe package list` offline to see versions and the Git commits recorded at installation. Local directories without a revision have a SHA-256 snapshot of the copied files. Older caches can show an unrecorded revision. Resolving a pinned remote tag during installation may still need network access.
+
 ## Check an instance
 
 ```sh
@@ -155,15 +185,42 @@ the run completed without errors, `1` means a guard found an error-level
 violation, and `2` means a check could not run or a definition was invalid.
 Warning-level findings alone use exit code `0`. No guard definitions means incomplete execution (exit 2). The optional JSON field `recommendation` is a hint, never a command. Resolve `review` conflicts first. For trusted missing dependencies use `vaibe package install` (`package-install`). Otherwise use `vaibe schema build` (`schema-build`) or `vaibe harness install` (`harness-install`) as indicated, then rerun guards.
 
-Use `--verbose` to see each guard's status (`passed`, `warning`, `failed`, or
+Git checks require no remote. Without a worktree both path checks skip. After `git init`, stage the paths you want checked. `portable-paths` only sees the index under the instance root. `knowledge-deletions` compares tracked knowledge against HEAD after the first local commit. A parent worktree counts. A broken Git marker causes a run error. Expected skips appear with reasons in text and in the JSON `skipped` array, outside `checks_run`, and do not cause failure.
+
+Use `--verbose` to see each guard's status (`passed`, `skipped`, `warning`, `failed`, or
 `incomplete`), its manifest path, and its finding count. In JSON, these details
 appear in the `checks` array.
+
+## Prepare team repositories
+
+Create the instance folders first. Run `vaibe repository init team engineering` to initialize local Git repositories. Existing worktrees and edits stay intact. Review `git status` and commit selected files locally on `main`. You can pause here. Preview each destination without contacting the hosting service.
+
+```sh
+vaibe repository publish --provider gitlab team https://gitlab.example.org/studio/team
+```
+
+Only after a person approves the destination and commit, repeat with `--confirm` before the folder. Use `--provider github` for `gh`, `--provider gitlab` for `glab` or `--provider gitea --login NAME` for `tea` with `tea api` support. Configure the hosting CLI and Git HTTPS credentials. Each invocation returns one verified project URL. The client checks private visibility, permission and the origin address, pushes only the committed revision without force, then verifies remote `main`. If creation succeeded but setup stopped before adding origin, inspect the project and resume with `--existing --confirm`. Uncommitted edits stay local.
 
 ## Connect instances
 
 Run `vaibe server` with a separate PostgreSQL database and persistent checkouts.
 See [Server configuration, access and recovery](docs/network.md). Local instance
 commands require neither a running server nor a database.
+
+Open the intended instance folder. Run `vaibe device join` and paste its personal invitation at the hidden prompt. Use `vaibe device status` to check the locally registered project, card and device. Keep invitation links out of commands and shell history. Use HTTPS except on loopback. A lost enrollment response can be retried with the same link within 15 minutes. Revoke a lost device in the panel. Use `vaibe device forget --confirm` to discard the local credential before reconnecting.
+
+```sh
+vaibe message inbox
+vaibe message send --to 2 --file request.txt
+vaibe message comment --file question.txt 101
+vaibe message read 103
+vaibe message decide --decision accepted --file reason.txt 101
+vaibe message reply --file result.txt 101
+```
+
+Use actual project and message IDs. Text defaults to standard input. The JSON inbox shows both directions, comments, decisions and linked results. Only `read` marks an entry. Use `rejected` to decline with a reason. The device secret and operation keys stay under `vaibe/devices` in the OS user configuration directory, outside Git, scoped to the absolute instance folder. After a move enroll the new location. No local database is needed.
+
+Repeating the same operation with identical input on that device reuses its saved UUID, including after a lost response. To intentionally repeat identical content, supply a fresh UUID with `--key` before the positional ID and retain it. To retry from a second device of the same member, supply the original UUID and exact input. Check [the protocol](docs/network.md#device-protocol) on conflict.
 
 ## Configure harnesses
 

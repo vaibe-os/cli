@@ -1,5 +1,9 @@
 package entity
 
+type GuardSkipped string
+
+func (s GuardSkipped) Error() string { return string(s) }
+
 type Guard struct {
 	Script       string
 	ID           string

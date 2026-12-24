@@ -29,14 +29,14 @@ func checkGitState(ctx context.Context, workspace *os.Root, guard entity.Guard) 
 		if guard.Check == "repository-layout" {
 			return nil, errors.New("repository-layout requires an instance inside a Git worktree")
 		}
-		return nil, nil
+		return nil, entity.GuardSkipped("No Git worktree. Run git init here for local checks. No remote required.")
 	}
 	switch guard.Check {
 	case "knowledge-deletions":
 		if _, err := runGuardGit(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
 			var exit *exec.ExitError
 			if errors.As(err, &exit) && exit.ExitCode() == 1 {
-				return nil, nil
+				return nil, entity.GuardSkipped("No HEAD yet. Make a local commit to compare tracked knowledge. No push required.")
 			}
 			return nil, err
 		}
@@ -53,6 +53,9 @@ func checkGitState(ctx context.Context, workspace *os.Root, guard entity.Guard) 
 		data, err := runGuardGit(ctx, root, "ls-files", "--cached", "-z", "--", ".")
 		if err != nil {
 			return nil, err
+		}
+		if len(data) == 0 {
+			return nil, entity.GuardSkipped("No indexed files here. Stage the files to check with git add -- <paths>. Untracked paths are excluded.")
 		}
 		checkPortableNames(string(data), &f)
 	case "repository-layout":
@@ -84,7 +87,7 @@ func runGuardGit(ctx context.Context, root string, args ...string) ([]byte, erro
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	output, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git %s: %w", args[0], err)
+		return nil, fmt.Errorf("git %s: %w. Check the current worktree with git status and inspect the nearest .git marker", args[0], err)
 	}
 	return output, nil
 }

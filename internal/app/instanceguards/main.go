@@ -49,9 +49,13 @@ func Main(ctx context.Context, cmd *cli.Command) error {
 }
 
 func printReport(out io.Writer, report guards.Report, verbose bool) error {
-	if verbose {
-		for _, check := range report.Checks {
-			if _, err := fmt.Fprintf(out, "[%s] %s (%d findings) %s\n", check.Status, check.Guard, check.Findings, check.Path); err != nil {
+	for _, check := range report.Checks {
+		if verbose || check.Status == "skipped" {
+			reason := check.Reason
+			if reason != "" {
+				reason = " " + reason
+			}
+			if _, err := fmt.Fprintf(out, "[%s] %s (%d findings) %s%s\n", check.Status, check.Guard, check.Findings, check.Path, reason); err != nil {
 				return err
 			}
 		}
@@ -72,6 +76,10 @@ func printReport(out io.Writer, report guards.Report, verbose bool) error {
 			return err
 		}
 	}
-	_, err := fmt.Fprintf(out, "%d checks completed, %d findings, %d run errors\n", report.ChecksRun, len(report.Findings), len(report.Errors))
+	extra := ""
+	if len(report.Skipped) > 0 {
+		extra = fmt.Sprintf(", %d skipped", len(report.Skipped))
+	}
+	_, err := fmt.Fprintf(out, "%d checks completed, %d findings, %d run errors%s\n", report.ChecksRun, len(report.Findings), len(report.Errors), extra)
 	return err
 }

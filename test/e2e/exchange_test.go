@@ -361,6 +361,81 @@ func TestExchange(t *testing.T) {
 	if len(history(a)) != 5 {
 		t.Fatal("cannot reply after recovery")
 	}
+	// Set aside the deliberately uncommitted file before refreshing the roster.
+	check(t, os.Rename(filepath.Join(work, "1", "pending"), filepath.Join(work, "preserved")))
+	// Invoke the actual client in separate user profiles against the restored service.
+	bin := filepath.Join(t.TempDir(), "vaibe")
+	build := exec.CommandContext(c, "go", "build", "-o", bin, "./cmd")
+	build.Dir = "../.."
+	if log, e := build.CombinedOutput(); e != nil {
+		t.Fatalf("build: %s %v", log, e)
+	}
+	type session func(string, ...string) string
+	connect := func(instance, account int) session {
+		folder, config := t.TempDir(), t.TempDir()
+		check(t, os.WriteFile(filepath.Join(folder, "vaibe.yaml"), []byte("schema: {kind: Instance, version: 1.0}\nname: Fixture\ncore: ./core\n"), 0600))
+		call := func(input string, args ...string) string {
+			t.Helper()
+			cmd := exec.CommandContext(c, bin, args...)
+			cmd.Dir = folder
+			cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+config, "HOME="+config)
+			cmd.Stdin = strings.NewReader(input)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s %v", args, out, err)
+			}
+			return string(out)
+		}
+		var token string
+		check(t, json.Unmarshal([]byte(admin("invite", fmt.Sprintf(`{"instance":%d,"account":%d}`, instance, account))), &token))
+		link := server.URL + "/#" + token
+		receipt := call(link, "device", "join")
+		if receipt != call(link, "device", "join") || strings.Contains(receipt, token) {
+			t.Fatal("unsafe or unstable enrollment")
+		}
+		if account == 2 && !strings.Contains(call("", "device", "status"), "engineer") {
+			t.Fatal("missing card")
+		}
+		return call
+	}
+	sender, receiver, second := connect(1, 1), connect(2, 2), connect(2, 2)
+	id := func(response string) string {
+		var result struct{ ID int64 }
+		check(t, json.Unmarshal([]byte(response), &result))
+		if result.ID <= 0 {
+			t.Fatal("missing result id")
+		}
+		return fmt.Sprint(result.ID)
+	}
+	message := sender("R-104", "message", "send", "--to", "2")
+	if message != sender("R-104", "message", "send", "--to", "2") {
+		t.Fatal("repeat changed receipt")
+	}
+	rootID := id(message)
+	qkey := uuid.NewString()
+	query := receiver("details?", "message", "comment", "--key", qkey, rootID)
+	if query != second("details?", "message", "comment", "--key", qkey, rootID) {
+		t.Fatal("duplicate across devices")
+	}
+	sender("", "message", "read", id(query))
+	answer := sender("reproduction", "message", "comment", rootID)
+	receiver("", "message", "read", rootID)
+	second("", "message", "read", id(answer))
+	receiver("taking this", "message", "decide", "--decision", "accepted", rootID)
+	result := second("fixed", "message", "reply", rootID)
+	if result != second("fixed", "message", "reply", rootID) {
+		t.Fatal("duplicate reply")
+	}
+	var transcript []entity.Letter
+	check(t, json.Unmarshal([]byte(sender("", "message", "inbox")), &transcript))
+	if len(transcript) != 9 || transcript[5].Decision != "accepted" || transcript[8].Reply != transcript[5].ID || transcript[8].Read != nil || transcript[8].Text != "fixed" {
+		t.Fatalf("unexpected client history: %+v", transcript)
+	}
+	for _, item := range transcript[5:8] {
+		if item.Read == nil || item.Delivered.IsZero() || item.Sent.IsZero() {
+			t.Fatal("missing status")
+		}
+	}
 	ctx, cancel := context.WithTimeout(c, time.Second)
 	defer cancel()
 	check(t, restored.Ping(ctx))

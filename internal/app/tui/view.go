@@ -201,7 +201,7 @@ func (m *model) View() tea.View {
 			}
 		}
 	case reviewPage:
-		if m.command.action != nil {
+		if m.command.action != nil && !m.command.review {
 			body = []string{active(m.command.name), rail("")}
 			for _, line := range strings.Split(ansi.Wrap(m.command.confirm, m.contentWidth(), ""), "\n") {
 				body = append(body, rail(line))
@@ -214,7 +214,13 @@ func (m *model) View() tea.View {
 		body = trail(m.command.path[1:])
 		body = append(body, active("Parameters"), rail(""))
 		anchor = len(body) + m.cursor
-		body = append(body, choice(m.cursor == 0, "Run", ""))
+		label := "Run"
+		if m.command.review {
+			label = "Create instance"
+			body = append(body, rail("Select a field to change it."))
+			anchor++
+		}
+		body = append(body, choice(m.cursor == 0, label, ""))
 		for i, index := range m.reviewFields() {
 			f, v := m.command.fields[index], m.values[index]
 			label := f.label
@@ -234,7 +240,17 @@ func (m *model) View() tea.View {
 					detail = singleLine(v.text)
 				}
 			}
-			body = append(body, choice(m.cursor == i+1, label, detail))
+			if m.cursor == i+1 {
+				anchor = len(body)
+			}
+			if detail != "" && ansi.StringWidth(label+"  ·  "+detail) > m.contentWidth()-2 {
+				body = append(body, choice(m.cursor == i+1, label, ""))
+				for _, line := range strings.Split(ansi.Wrap(detail, max(1, m.contentWidth()-2), ""), "\n") {
+					body = append(body, rail("  "+line))
+				}
+			} else {
+				body = append(body, choice(m.cursor == i+1, label, detail))
+			}
 		}
 		keys = "↑↓ Choose   Enter Open   Esc Back   ? Help"
 	case outputPage:
@@ -271,6 +287,24 @@ func (m *model) View() tea.View {
 	}
 	if !m.editingText() {
 		keys = "q Quit   " + keys
+	}
+	if ansi.StringWidth(keys)+5 > m.width {
+		switch {
+		case m.page == fieldPage && m.command.fields[m.field].kind == listFlag:
+			keys = "↑↓ Move  Space Toggle  Enter  Esc"
+		case m.page == reviewPage:
+			keys = "↑↓ Move  Enter Select  Esc Back"
+		case m.page == outputPage && m.cancel == nil:
+			keys = "↑↓ Scroll  Esc Back"
+			if m.taskRun != nil && m.taskRun.next < len(m.taskRun.steps) {
+				keys += "  r Retry"
+			}
+		case m.page == menuPage:
+			keys = "↑↓ Move  Enter Select  q Quit"
+			if len(m.frame().entries()) == 0 {
+				keys = "↑↓ Scroll  Esc Back  r Refresh"
+			}
+		}
 	}
 	lines = append(lines, " "+accent.Render("└─")+"  "+keys)
 	view := tea.NewView(centerScreen(m.header(), lines, m.width, m.height))

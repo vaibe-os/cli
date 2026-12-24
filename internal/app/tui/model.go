@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"github.com/charmbracelet/x/ansi"
 	"slices"
 	"strconv"
 	"strings"
@@ -289,7 +290,7 @@ func (m *model) nextQuestion(start int) tea.Cmd {
 			return m.openField(index, false)
 		}
 	}
-	if m.command.action != nil && m.command.confirm == "" {
+	if m.command.action != nil && m.command.confirm == "" && !m.command.review {
 		return m.command.action(m)
 	}
 	m.page, m.cursor = reviewPage, 0
@@ -523,7 +524,7 @@ func (m *model) reviewFields() []int {
 }
 
 func (m *model) reviewKey(key string) tea.Cmd {
-	if m.command.action != nil {
+	if m.command.action != nil && !m.command.review {
 		switch key {
 		case "esc":
 			m.page = menuPage
@@ -546,6 +547,9 @@ func (m *model) reviewKey(key string) tea.Cmd {
 	case "enter":
 		if m.cursor > 0 {
 			return m.openField(fields[m.cursor-1], true)
+		}
+		if m.command.review {
+			return m.command.action(m)
 		}
 		args, input, err := m.command.invocation(m.values)
 		if err != nil {
@@ -612,7 +616,11 @@ func (m *model) run(args []string, input string) tea.Cmd {
 func (m *model) refreshOutput() {
 	if text, revision := m.log.snapshot(m.revision); revision != m.revision {
 		atBottom := m.output.AtBottom()
-		m.output.SetContent(strings.ReplaceAll(text, "\t", "    "))
+		content := strings.ReplaceAll(text, "\t", "    ")
+		if m.taskRun != nil {
+			content = ansi.Wrap(content, m.contentWidth(), "")
+		}
+		m.output.SetContent(content)
 		if atBottom {
 			m.output.GotoBottom()
 		}
