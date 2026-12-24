@@ -9,8 +9,6 @@ manifests that list a package named core among dependencies still load.
 CLI reads the bootstrap header and package directories before schema loading.
 A package may declare `protocol: 1`. Omission supports existing packages.
 Only the chosen core may set the effective `protected_rules` list.
-For a standalone relay, `vaibe relay init --core ../core` validates the
-proposed configuration against a local checkout without creating an instance.
 
 ## Register a kind
 
@@ -111,13 +109,7 @@ is read-only within project and member directories.
 
 The GitLab and YouTrack context commands receive only the selected task's
 links and request each issue by index. The host checks endpoints and handles
-credentials. Only the selected Core receives server mailbox permissions.
-Use `vaibe run core mailbox --help` with the standard Core. Other packages
-named core or declaring a mailbox script receive no mailbox capabilities.
-
-On a team server the Core policy runs once per header, using the existing
-receipt database. `host("run", package, script, command)` inside that policy
-delegates only to the project-management proposal renderer and the configured
-MR adapter. The caller cannot supply a URL, shell command, credential or
-payload. A child receives scoped data and cannot call another package.
-See the [server guide](https://github.com/vaibe-os/core/blob/main/docs/mailbox.md).
+credentials. In v0.2.0, use `vaibe device join` and `vaibe message inbox`
+for team conversations. See the [server guide](network.md) for access and
+enrollment and the [core workflow](https://github.com/vaibe-os/core/blob/v0.2.0/docs/mailbox.md)
+for handling decisions, comments and linked results.

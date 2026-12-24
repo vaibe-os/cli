@@ -2,13 +2,13 @@
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-24
+
 ### Added
 
 - Read linked YouTrack comments and support separate employee previews and verified writes for corrections, comments and status conflicts.
-
 - Select pending conversations on the server before reading message text. Keep UTF-8 documents intact and expose maintainer operations for draft requests and task links.
 - Check links in member records and detect empty result files during review.
-
 - Choose Codex or Claude Code startup help, review settings before creation and inspect the active root, skills and installed revisions.
 - Prepare local Git repositories and preview private publication through GitHub, GitLab or Gitea CLIs.
 - Join a device from a private link and use the team API for messages, comments, read receipts, decisions and linked results.
@@ -16,9 +16,7 @@
 ### Changed
 
 - Link to the English and Russian guides at os.vaibe.studio.
-
 - Guide new users from installation to a reviewed personal task or a verified team exchange, with separate stable and development instructions.
-
 - Replace relay, team and mailbox processes with one PostgreSQL-backed server, encrypted discussions, scoped devices and a status panel. The old SQLite files and commands are not supported.
 - Report skipped Git checks separately from completed checks and execution errors.
 

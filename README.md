@@ -6,7 +6,9 @@ vAIbe-OS is an open-source operating system for working with AI. You set the goa
 
 [Website](https://os.vaibe.studio/) · [По-русски](https://os.vaibe.studio/ru/) · [Install](#install-the-cli) · [Personal walkthrough](#try-a-personal-task) · [Team walkthrough](#try-a-team-handoff) · [Support](https://github.com/vaibe-os/cli/issues)
 
-**Choose a build.** For the personal walkthrough use the stable v0.1.0 release and Git. For team messaging, startup assistance and the rest of this reference use the development build of `main`. The server and CLI should come from the same commit. Check the [package schemas and migration guide](docs/package-schemas.md) before upgrading an existing instance.
+**Choose a build.** Stable v0.2.0 supports both walkthroughs. Install Git and use the same release for your CLI, team server and packages. Use `main` to try development builds. Check the [package schemas and migration guide](docs/package-schemas.md) before upgrading an existing instance.
+
+**Upgrading from v0.1.0?** The `relay`, `team` and `network` commands have been removed. Keep your old checkout and data for reference. The [team server](docs/network.md) uses a new PostgreSQL database and cannot import the previous SQLite mailboxes. Enroll each device separately.
 
 ## Install the CLI
 
@@ -23,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.s
 Install a specific release
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision v0.1.0
+curl -fsSL https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.sh | bash -s -- --revision v0.2.0
 ```
 
 Install the current build of a branch
@@ -45,7 +47,7 @@ Latest stable release
 Install a specific release
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision v0.1.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision v0.2.0
 ```
 
 Install the current build of a branch
@@ -66,14 +68,14 @@ vaibe --version
 vaibe --help
 ```
 
-If the wrong executable starts, check `command -v vaibe` or `Get-Command vaibe`. For team work look for `device` and `message`. If the branch package is unavailable or out of date, [build from source](#build-from-source) and use `bin/vaibe` from that checkout.
+If the wrong executable starts, check `command -v vaibe` or `Get-Command vaibe`. For team work look for `device` and `message`. If a development branch package is unavailable or out of date, [build from source](#build-from-source) and use `bin/vaibe` from that checkout.
 
 ## Try a personal task
 
-Use Git and a Codex-enabled editor. From a parent directory, create a new folder with the v0.1.0 packages. No server is required.
+Use Git and a Codex-enabled editor. From a parent directory, create a new folder with the v0.2.0 packages. No server is required.
 
 ```sh
-vaibe instance new --harness codex --core github.com/vaibe-os/core@v0.1.0 --package github.com/vaibe-os/project-management@v0.1.0 personal
+vaibe instance new --harness codex --core github.com/vaibe-os/core@v0.2.0 --package github.com/vaibe-os/project-management@v0.2.0 personal
 ```
 
 Open the entire `personal` folder in the editor. In its terminal, run the following command and look for `codex` marked `enabled`.
@@ -89,7 +91,7 @@ vaibe harness list
 
 ## Try a team handoff
 
-Use **main**. Start with one question and two projects, Support and Engineering. Decide who may read the question, who will check the evidence and who may respond to the customer. Each enrolled member of either instance can read the exchange. Keep personal notes and credentials out of it.
+Use **v0.2.0**. Start with one question and two projects, Support and Engineering. Decide who may read the question, who will check the evidence and who may respond to the customer. Each enrolled member of either instance can read the exchange. Keep personal notes and credentials out of it.
 
 1. An operator [deploys the server](docs/network.md#deploy-with-docker-compose). A maintainer of both GitLab projects registers the two instances, enables both directions, checks each employee's GitLab membership and matching member card, and privately issues a separate invitation per device. Follow [access and onboarding](docs/network.md#access-and-onboarding). A grant to view the panel is separate from enrollment.
 2. In each local instance folder, run `vaibe device join` and paste the invitation at the hidden prompt. Run `vaibe device status` and check the project and member.
@@ -104,7 +106,7 @@ See [message commands](#connect-instances) for clarification, retries and revoca
 
 ### Optional user setup
 
-On `main` the interactive installer offers Codex, Claude Code, both or neither. You can also choose later.
+The interactive installer offers Codex, Claude Code, both or neither. You can also choose later.
 
 ```sh
 vaibe agent install codex
@@ -130,7 +132,7 @@ docker run --rm ghcr.io/vaibe-os/cli:latest --version
 docker run --rm ghcr.io/vaibe-os/cli:main --version
 ```
 
-Use a release tag such as `v0.1.0` once its image has been published to pin
+Use a release tag such as `v0.2.0` once its image has been published to pin
 the Docker version. To operate on files in a checkout, mount it at
 `/workspace`. See [Deploy with Docker Compose](docs/network.md#deploy-with-docker-compose)
 for the team service.
