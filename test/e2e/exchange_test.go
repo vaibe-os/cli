@@ -298,17 +298,18 @@ func TestExchange(t *testing.T) {
 	}
 	rev := git(t, dir, "rev-parse", "HEAD")
 	link := func(rev string) string {
-		return fmt.Sprintf(`{"path":%q,"revision":%q,"source":"youtrack","issue":"BUH-1"}`, file, rev)
+		return fmt.Sprintf(`{"path":%q,"revision":%q,"source":"fixes","issue":"BUH-1"}`, file, rev)
 	}
 	check(t, os.WriteFile(filepath.Join(dir, "parallel"), []byte("preserve"), 0600))
 	git(t, dir, "add", "parallel")
 	git(t, dir, "commit", "-m", "another employee")
 	git(t, dir, "push", "origin", "main")
+	send(a, "link", strings.Replace(link(rev), "/tasks/", "/tasks/000-archive/", 1), 400)
 	send(a, "link", link(rev), 409)
 	rev = git(t, dir, "rev-parse", "HEAD")
 	send(a, "link", link(rev), 200)
 	send(a, "link", link(rev), 200)
-	if git(t, remote, "rev-list", "--count", rev+"..main") != "1" || git(t, remote, "show", "main:parallel") != "preserve" || strings.Count(git(t, remote, "show", "main:"+file), "BUH-1") != 1 || strings.Contains(git(t, remote, "show", "main:"+strings.Replace(file, "Reports", "Sales", 1)), "BUH-1") {
+	if git(t, remote, "rev-list", "--count", rev+"..main") != "1" || git(t, remote, "show", "main:parallel") != "preserve" || strings.Count(git(t, remote, "show", "main:"+file), "BUH-1") != 1 || strings.Count(git(t, remote, "show", "main:"+file), "KOS-1") != 1 || strings.Contains(git(t, remote, "show", "main:"+strings.Replace(file, "Reports", "Sales", 1)), "BUH-1") {
 		t.Fatal("wrong commit")
 	}
 	check(t, os.WriteFile(filepath.Join(work, "1", "pending"), []byte("other"), 0600))

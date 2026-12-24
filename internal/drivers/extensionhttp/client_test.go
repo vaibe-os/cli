@@ -45,3 +45,36 @@ func TestCredentialsAndRedirect(t *testing.T) {
 		t.Fatal("insecure file accepted")
 	}
 }
+
+func TestEmployeeRequest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const host = "https://tracker.test"
+	if err := Store("youtrack", host, "private-test-token", false); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	c := Client{Transport: round(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Host != "tracker.test" || r.Header.Get("Authorization") != "Bearer private-test-token" {
+			t.Fatal("wrong origin or credential")
+		}
+		if r.Method == "GET" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("[]"))}, nil
+		}
+		if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" || r.URL.Path != "/api/issues/TEST-1/comments" {
+			t.Fatal(r.Method, r.URL)
+		}
+		return &http.Response{StatusCode: 201, Body: io.NopCloser(strings.NewReader(`{"id":"0-1"}`))}, nil
+	})}
+	for _, path := range []string{"/api/admin/projects", "/api/issues/../users", "/api/issuesx"} {
+		if _, err := c.PostIssue(t.Context(), host, path, map[string]any{}); err == nil {
+			t.Fatal(path)
+		}
+	}
+	if _, err := c.Get(t.Context(), "youtrack", host, "/api/issues/TEST-1/comments"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PostIssue(t.Context(), host, "/api/issues/TEST-1/comments?fields=id", map[string]any{"text": "test"}); err != nil || calls != 2 {
+		t.Fatal(calls, err)
+	}
+}

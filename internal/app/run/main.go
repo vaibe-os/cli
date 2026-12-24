@@ -153,6 +153,12 @@ func Main(ctx context.Context, c *cli.Command) error {
 				return nil, errors.New("invalid request")
 			}
 			used[i] = true
+			if links[i]["error"] != nil {
+				return nil, errors.New("invalid link")
+			}
+			if pkg == "youtrack" && command == "get" {
+				return scripts.Discussion(ctx, extensionhttp.Client{}, links[i]), nil
+			}
 			return scripts.Fetch(ctx, extensionhttp.Client{}, pkg, links[i]), nil
 		}
 	} else {

@@ -48,6 +48,11 @@ func TestAgentScope(t *testing.T) {
 				t.Fatal("duplicate rule")
 			}
 			skillPath := filepath.Join(filepath.Dir(path), "skills", "vaibe-start", "SKILL.md")
+			write(skillPath, previousSkill)
+			run(false)
+			if read(skillPath) != skill {
+				t.Fatal("did not update unmodified startup skill")
+			}
 			write(skillPath, skill+"edit")
 			for _, remove := range []bool{false, true} {
 				if ConfigureAgent(name, remove) == nil || read(skillPath) != skill+"edit" {

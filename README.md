@@ -89,6 +89,10 @@ the Docker version. To operate on files in a checkout, mount it at
 `/workspace`. See [Deploy with Docker Compose](docs/network.md#deploy-with-docker-compose)
 for the team service.
 
+## YouTrack for an active task
+
+With the matching packages installed, `vaibe run youtrack context get --task projects/Example/tasks/001-review` reads linked issues and comments. A partial failure retains verified records. `vaibe youtrack --task projects/Example/tasks/001-review` previews a single employee action from JSON on stdin. The separate `--confirm` flag authorizes that specific write. The interpreter has no write capability. See [employee actions](https://github.com/vaibe-os/youtrack/blob/main/skills/youtrack-context/references/actions.md) for the input format, operation markers and reconciliation limits.
+
 ## Build from source
 
 Use Go 1.27 or later.

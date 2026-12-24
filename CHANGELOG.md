@@ -4,6 +4,8 @@
 
 ### Added
 
+- Read linked YouTrack comments and support separate employee previews and verified writes for corrections, comments and status conflicts.
+
 - Select pending conversations on the server before reading message text. Keep UTF-8 documents intact and expose maintainer operations for draft requests and task links.
 - Check links in member records and detect empty result files during review.
 

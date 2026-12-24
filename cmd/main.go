@@ -41,6 +41,10 @@ func newApp(interactive bool) *cli.Command {
 		Usage:   "Command-line interface for vAIbe OS",
 		Version: version,
 		Commands: []*cli.Command{
+			{Name: "youtrack", Usage: "Preview a linked employee action from JSON on stdin", Action: run.YouTrack, Flags: []cli.Flag{
+				&cli.StringFlag{Name: "task", Required: true, Usage: "Active task directory"},
+				&cli.BoolFlag{Name: "confirm", Usage: "Employee explicitly requested this tracker write"},
+			}},
 			{Name: "repository", Usage: "Prepare and publish instance repositories", Commands: []*cli.Command{
 				{Name: "init", Usage: "Initialize standalone local Git repositories without staging or publishing", ArgsUsage: "<folder> [folders...]", Action: publication.Main},
 				{Name: "publish", Usage: "Preview a private project and publish the committed main branch after approval", ArgsUsage: "<folder> <https-url>", Action: publication.Main, Flags: []cli.Flag{

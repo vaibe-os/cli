@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: vaibe-os/youtrack
-          ref: dddd21c07426e8d63a994badc3f0a2798b84df5f
+          ref: 7815df5b9425b73ae8f23abeaf905ae8175b9e86
           path: .test-packages/youtrack
           persist-credentials: false
       - name: Run Go tests with the package sources

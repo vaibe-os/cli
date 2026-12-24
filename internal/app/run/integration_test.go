@@ -33,8 +33,11 @@ func TestPackageScripts(t *testing.T) {
 				if a[0] == "2" {
 					return map[string]string{"error": "http_403"}, nil
 				}
-				return map[string]any{"data": response}, nil
+				return map[string]any{"data": response, "comments_verified": true, "comments": []any{map[string]any{"author": "sam", "created": "2026-01-02T10:12:00Z", "text": "confirmed"}}}, nil
 			})
+			if p == "youtrack" && (cmd == "get") != strings.Contains(string(out), "10:12:00Z") {
+				t.Fatalf("unexpected discussion: %s", out)
+			}
 			if e != nil || !strings.Contains(string(out), "opened") || !strings.Contains(string(out), "invalid_response") || !strings.Contains(string(out), "http_403") || (cmd == "check") == strings.Contains(string(out), "title-private") {
 				t.Fatalf("%s %s: %s %v", p, cmd, out, e)
 			}

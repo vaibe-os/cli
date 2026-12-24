@@ -20,6 +20,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+var issueWrite = regexp.MustCompile(`^/api/issues(?:/[A-Za-z0-9_-]+-[1-9][0-9]*(?:/comments)?)?\?fields=(id|idReadable)$`)
 var validOrigin = regexp.MustCompile(`^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$`)
 var tokenPattern = regexp.MustCompile(`^[!-~]+$`)
 
@@ -126,6 +127,19 @@ func Store(provider, origin, token string, replace bool) error {
 type Client struct{ Transport http.RoundTripper }
 
 func (c Client) Get(ctx context.Context, provider, origin, endpoint string) (any, error) {
+	return c.request(ctx, provider, origin, endpoint, nil)
+}
+
+// PostIssue is only called by the explicit employee workflow. Extension scripts
+// receive the read capability even when the user has permission to write.
+func (c Client) PostIssue(ctx context.Context, origin, endpoint string, payload map[string]any) (any, error) {
+	if payload == nil || !issueWrite.MatchString(endpoint) {
+		return nil, errors.New("invalid issue request")
+	}
+	return c.request(ctx, "youtrack", origin, endpoint, payload)
+}
+
+func (c Client) request(ctx context.Context, provider, origin, endpoint string, payload map[string]any) (any, error) {
 	key, e := server(origin)
 	if e != nil {
 		return nil, e
@@ -142,9 +156,22 @@ func (c Client) Get(ctx context.Context, provider, origin, endpoint string) (any
 	if !tokenPattern.MatchString(token) || len(token) > 8192 {
 		return nil, errors.New("login_required")
 	}
-	req, e := http.NewRequestWithContext(ctx, "GET", origin+endpoint, nil)
+	method := "GET"
+	var body io.Reader
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil || len(b) > 2<<20 {
+			return nil, errors.New("invalid payload")
+		}
+		body = bytes.NewReader(b)
+		method = "POST"
+	}
+	req, e := http.NewRequestWithContext(ctx, method, origin+endpoint, body)
 	if e != nil {
 		return nil, errors.New("invalid endpoint")
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -158,13 +185,21 @@ func (c Client) Get(ctx context.Context, provider, origin, endpoint string) (any
 		return nil, errors.New("request_failed")
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
+	if res.StatusCode != 200 && !(payload != nil && res.StatusCode == 201) {
 		return nil, fmt.Errorf("http_%d", res.StatusCode)
 	}
 	b, e := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
-	var data map[string]any
+	var data any
 	if e != nil || len(b) > 2<<20 || bytes.Contains(b, []byte(token)) || json.Unmarshal(b, &data) != nil || data == nil {
 		return nil, errors.New("invalid_response")
 	}
-	return data, nil
+	switch data.(type) {
+	case map[string]any:
+		return data, nil
+	case []any:
+		if provider == "youtrack" && payload == nil {
+			return data, nil
+		}
+	}
+	return nil, errors.New("invalid_response")
 }

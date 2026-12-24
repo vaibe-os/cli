@@ -57,13 +57,21 @@ func Links(dir, provider string, load Manifest) ([]Record, error) {
 		id := read(l, "id")
 		s := manifest(sources, a)
 		if !alias.MatchString(a) || s == nil || read(s, "provider") == "" {
-			result = append(result, Record{"position": i + 1, "error": "unknown_source"})
+			result = append(result, Record{"position": i + 1, "source": a, "id": id, "error": "unknown_source"})
+			continue
+		}
+		if p := read(s, "provider"); p != "gitlab" && p != "youtrack" {
+			result = append(result, Record{"source": a, "id": id, "error": "unsupported_provider"})
 			continue
 		}
 		if read(s, "provider") != provider {
 			continue
 		}
 		host, proj := read(s, "host"), read(s, "project")
+		if host == "" || proj == "" || id == "" {
+			result = append(result, Record{"source": a, "id": id, "error": "incomplete_source_or_link"})
+			continue
+		}
 		key := [3]string{host, proj, id}
 		if seen[key] {
 			continue
@@ -95,10 +103,10 @@ func Fetch(ctx context.Context, reader Reader, provider string, item Record) Rec
 		}
 		endpoint = "/api/v4/projects/" + url.PathEscape(proj) + "/issues/" + id
 	case "youtrack":
-		if !segment.MatchString(proj) || strings.Contains(proj, ".") || !strings.ContainsAny(proj, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") || !strings.HasPrefix(id, proj+"-") || !number.MatchString(strings.TrimPrefix(id, proj+"-")) {
+		if !validProject(proj) || !strings.HasPrefix(id, proj+"-") || !number.MatchString(strings.TrimPrefix(id, proj+"-")) {
 			return invalid
 		}
-		endpoint = "/api/issues/" + id + "?fields=idReadable,summary,description,project(shortName),customFields($type,name,value(name))"
+		endpoint = "/api/issues/" + id + issueFields
 	default:
 		return invalid
 	}
