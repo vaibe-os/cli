@@ -22,8 +22,8 @@ func TestSetupMenusKeepAdvancedScoped(t *testing.T) {
 	dir := t.TempDir()
 	check := func(want ...string) *command {
 		t.Helper()
-		tree, _ := workspaceMenu(raw, dir, "")
-		menu := setupMenu(tree, dir, "")
+		tree, _ := workspaceMenu(raw, dir)
+		menu := setupMenu(tree, dir)
 		var got []string
 		for _, child := range menu.children {
 			got = append(got, child.name)
@@ -33,67 +33,21 @@ func TestSetupMenusKeepAdvancedScoped(t *testing.T) {
 		}
 		return menu
 	}
-	check("Create an instance", "Set up a relay")
+	check("Create an instance")
 	manifest := filepath.Join(dir, "vaibe.yaml")
 	data := []byte("schema: {kind: Instance, version: 1.0}\nname: Example\n")
 	if err := os.WriteFile(manifest, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	instance := check("Network", "Harnesses", "Packages", "Advanced")
+	instance := check("Harnesses", "Packages", "Advanced")
 	if browser := instance.child("Advanced"); browser.child("message") == nil || browser.child("team") == nil || browser.child("relay") != nil {
 		t.Fatal("instance advanced commands are not scoped to the instance")
-	}
-	if _, err := instance.child("Network").load(t.Context()); err != nil {
-		t.Fatal(err)
 	}
 	if after, err := os.ReadFile(manifest); err != nil || string(after) != string(data) {
 		t.Fatalf("opening the network menu changed the instance: %s, %v", after, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".vaibe")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("opening the network menu wrote local state: %v", err)
-	}
-	legacy := []byte(`{"id":"a471a5b3-dd03-4c98-b784-779cdf0d18a7","listen":"127.0.0.1:8434","endpoint":"https://127.0.0.1:8434"}`)
-	if err := os.WriteFile(filepath.Join(dir, "coordinator.json"), legacy, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	relay := check("Relay status", "Invitations", "Offices", "Advanced")
-	if browser := relay.child("Advanced"); browser.child("serve") == nil || browser.child("instance") != nil {
-		t.Fatal("relay advanced commands are not scoped to the relay")
-	}
-	if _, err := relay.child("Relay status").load(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "relay.yaml")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("opening the relay menu migrated legacy state: %v", err)
-	}
-}
-
-func TestRelayCheckoutWithoutRuntimeStateUsesRelayMenu(t *testing.T) {
-	root := t.TempDir()
-	data := []byte("schema: {kind: Relay, version: 1.0}\nid: a471a5b3-dd03-4c98-b784-779cdf0d18a7\nlisten: 127.0.0.1:8434\nendpoint: https://127.0.0.1:8434\n")
-	if err := os.WriteFile(filepath.Join(root, "vaibe.yaml"), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	nested := filepath.Join(root, "deploy")
-	if err := os.Mkdir(nested, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	tree := &command{name: "vaibe", path: []string{"vaibe"}, children: []*command{
-		{name: "relay", path: []string{"vaibe", "relay"}},
-		{name: "instance", children: []*command{{name: "new"}}},
-	}}
-	raw, _ := workspaceMenu(tree, nested, "")
-	menu := setupMenu(raw, nested, "")
-	status := menu.child("Relay status")
-	if status == nil {
-		t.Fatal("expected a relay menu")
-	}
-	content, err := status.load(t.Context())
-	if err != nil || len(content.entries) != 1 || content.entries[0].name != "Start relay" {
-		t.Fatalf("status = %+v, %v; want a stopped relay", content, err)
-	}
-	if _, err := os.Stat(filepath.Join(root, ".vaibe")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("opening the relay menu created runtime state: %v", err)
 	}
 }
 

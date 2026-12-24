@@ -28,26 +28,13 @@ func Main(ctx context.Context, cmd *cli.Command, newCLI func() *cli.Command) err
 	if err != nil {
 		return err
 	}
-	load := func(relayOverride string) (*command, string, error) {
-		tree, err := catalog(newCLI(), nil)
-		if err != nil {
-			return nil, "", err
-		}
-		menu, title := workspaceMenu(tree, directory, relayOverride)
-		return setupMenu(menu, directory, relayOverride), clean(title), nil
-	}
-	relayOverride := cmd.String("state-dir")
-	if cmd.IsSet("state-dir") && relayOverride == "" {
-		return errors.New("--state-dir must not be empty")
-	}
-	tree, title, err := load(relayOverride)
+	tree, err := catalog(newCLI(), nil)
 	if err != nil {
 		return err
 	}
-	worker := newModel(ctx, tree, title, newCLI)
+	menu, title := workspaceMenu(tree, directory)
+	worker := newModel(ctx, setupMenu(menu, directory), clean(title), newCLI)
 	worker.directory = directory
-	worker.reload = load
-	worker.relayOverride = relayOverride
 	program := tea.NewProgram(worker, tea.WithContext(ctx), tea.WithInput(input), tea.WithOutput(output))
 	_, err = program.Run()
 	worker.stopAndWait()

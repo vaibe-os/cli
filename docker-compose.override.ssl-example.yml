@@ -1,0 +1,21 @@
+# Copy to docker-compose.override.yml on the TLS host. Check the merged file with docker compose config -q.
+networks:
+  proxy:
+    external: true
+x-journal: &journal
+  driver: journald
+  options: !override
+    tag: "{{.Name}}"
+services:
+  postgres:
+    logging: *journal
+  migrate:
+    logging: *journal
+  server:
+    logging: *journal
+    networks:
+      proxy:
+    labels:
+      traefik.docker.network: proxy
+      traefik.http.routers.vaibe-os-server.tls: "true"
+      traefik.http.routers.vaibe-os-server.tls.certresolver: le

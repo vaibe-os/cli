@@ -144,7 +144,7 @@ func (m *model) View() tea.View {
 			for i, opt := range options {
 				label, detail := opt.text, opt.detail
 				switch f.picker {
-				case networkPeers, peerMembers, teamMembers, teamTargets, inboxMessages:
+				case inboxMessages:
 					if detail != "" {
 						label, detail = detail, label
 					}

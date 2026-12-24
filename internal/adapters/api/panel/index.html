@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vAIbe-OS · Сервер</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/panel.css"><script defer src="/panel.js"></script></head>
+<body>
+<header><div class="wrap bar"><img src="/mark.svg" width="36" height="36" alt=""><strong>vAIbe-OS</strong><span>Сервер</span>
+<button id="logout" hidden>Выйти</button></div></header>
+<main class="wrap">
+<form id="login" class="box"><h1>Панель сервера</h1><p>Войдите с личным токеном GitLab с правом <code>read_user</code>. Токен действует в этой вкладке до выхода или перезагрузки.</p>
+<label>Личный токен<input type="password" required autocomplete="off" name="token"></label><button class="primary">Войти</button></form>
+<p id="notice" role="status" hidden></p>
+<section id="dashboard" hidden>
+<div class="bar heading"><h1>Инстансы</h1><button id="refresh">Обновить</button><button class="primary" data-op="instances">Добавить инстанс</button></div>
+<nav id="tabs" aria-label="Инстансы"></nav>
+<div id="content"></div>
+</section>
+</main>
+<dialog id="modal" aria-labelledby="title"><form id="action"><h2 id="title"></h2><div id="fields"></div><p role="alert" id="problem"></p><div class="bar"><button type="button" id="close">Закрыть</button><button class="primary" id="submit">Сохранить</button></div></form></dialog>
+</body></html>

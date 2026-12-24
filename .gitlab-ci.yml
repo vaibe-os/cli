@@ -1,0 +1,22 @@
+# Optional GitLab mirror for deployment to a dedicated training host.
+stages: [build, deploy]
+build:
+  image: golang:1.27.3
+  stage: build
+  script:
+    - make test
+    - make build
+    - go vet ./...
+deploy:
+  image: alpine:3.24
+  stage: deploy
+  resource_group: training
+  environment: training
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual
+  script:
+    - apk add --no-cache openssh-client
+    - chmod 600 "$SSH_PRIVATE_KEY"
+    - test -n "$SSH_TARGET" && test -n "$SSH_KNOWN_HOSTS"
+    - ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$SSH_KNOWN_HOSTS" -i "$SSH_PRIVATE_KEY" "$SSH_TARGET" "cd vaibe-os-cli && git pull --ff-only && test \"\$(git rev-parse HEAD)\" = '$CI_COMMIT_SHA' && make deploy"

@@ -40,29 +40,24 @@ func (frame *menuFrame) entries() []*command {
 type outputTick struct{ transcript *transcript }
 
 type model struct {
-	ctx           context.Context
-	newCLI        func() *cli.Command
-	directory     string
-	title         string
-	menu          []menuFrame
-	menuRequest   int
-	page          page
-	width         int
-	height        int
-	reload        func(string) (*command, string, error)
-	relayOverride string
-	relayInit     bool
-	relayState    string
-
-	command *command
-	values  []value
-	field   int
-	editing bool
-	custom  bool
-	cursor  int
-	problem string
-	line    textinput.Model
-	multi   textarea.Model
+	ctx         context.Context
+	newCLI      func() *cli.Command
+	directory   string
+	title       string
+	menu        []menuFrame
+	menuRequest int
+	page        page
+	width       int
+	height      int
+	command     *command
+	values      []value
+	field       int
+	editing     bool
+	custom      bool
+	cursor      int
+	problem     string
+	line        textinput.Model
+	multi       textarea.Model
 
 	options        []option
 	optionRequest  int
@@ -151,7 +146,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "Failed (exit " + strconv.Itoa(event.code) + ")"
 		default:
 			m.status = "Completed"
-			m.refreshWorkspace()
+
 		}
 	case tea.KeyPressMsg:
 		return m, m.key(event)
@@ -415,13 +410,6 @@ func (m *model) fieldKey(event tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) completeField(f field, v value) tea.Cmd {
-	if previous := m.values[m.field]; f.name == "state-dir" && (previous.text != v.text || previous.set != v.set) {
-		for i, field := range m.command.fields {
-			if field.picker == relayOffices {
-				m.values[i] = value{}
-			}
-		}
-	}
 	m.values[m.field], m.problem = v, ""
 	if f.name == "file" && v.text == "-" && m.field+1 < len(m.values) &&
 		m.command.fields[m.field+1].kind == stdin && !m.values[m.field+1].set {
@@ -524,19 +512,6 @@ func (m *model) listKey(event tea.KeyPressMsg, f field) tea.Cmd {
 	return nil
 }
 
-func (m *model) refreshWorkspace() {
-	if !m.relayInit || m.reload == nil {
-		return
-	}
-	tree, title, err := m.reload(m.relayState)
-	if err != nil {
-		m.status = err.Error()
-		return
-	}
-	m.relayOverride = m.relayState
-	m.title, m.menu = title, []menuFrame{{group: tree}}
-}
-
 func (m *model) reviewFields() []int {
 	var fields []int
 	for index := range m.values {
@@ -618,15 +593,6 @@ func (m *model) outputKey(event tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) run(args []string, input string) tea.Cmd {
-	m.relayInit = m.helpFrom == nil && len(args) >= 3 && args[1] == "relay" && args[2] == "init"
-	if m.relayInit {
-		m.relayState = m.relayOverride
-		for _, arg := range args[3:] {
-			if state, ok := strings.CutPrefix(arg, "--state-dir="); ok {
-				m.relayState = state
-			}
-		}
-	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	log := &transcript{}
 	done := make(chan struct{})

@@ -1,0 +1,72 @@
+name: vaibe-os-server
+x-log: &log
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+x-dsn: &dsn "postgres://team:${POSTGRES_PASSWORD:?set a random hex password}@postgres:5432/team?sslmode=disable"
+services:
+  postgres:
+    image: postgres:17.11-alpine
+    environment:
+      POSTGRES_DB: team
+      POSTGRES_USER: team
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "team", "-d", "team"]
+      interval: 3s
+      retries: 20
+      timeout: 3s
+    restart: unless-stopped
+    mem_limit: 512m
+    logging: *log
+  migrate:
+    image: migrate/migrate:v4.20.1
+    command: ["-path", "/migrations", "-database", *dsn, "up"]
+    volumes:
+      - ./migrations/postgres:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+    logging: *log
+  server:
+    build:
+      context: .
+      dockerfile: docker/server.Dockerfile
+    environment:
+      DATABASE_URL: *dsn
+      VAIBE_GITLAB: ${VAIBE_GITLAB:?required}
+      VAIBE_GITLAB_TOKEN: ${VAIBE_GITLAB_TOKEN:?required}
+      VAIBE_SERVER_KEY: ${VAIBE_SERVER_KEY:?required}
+    volumes:
+      - copies:/data
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8434}:8434"
+    networks:
+      default:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.vaibe-os-server.rule: "Host(`${DOMAIN:-localhost}`)"
+      traefik.http.routers.vaibe-os-server.entrypoints: websecure
+      traefik.http.routers.vaibe-os-server.service: vaibe-os-server
+      traefik.http.services.vaibe-os-server.loadbalancer.server.port: "8434"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8434/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    mem_limit: 512m
+    logging: *log
+volumes:
+  database:
+  copies:

@@ -19,7 +19,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"vaibe-os/cli/internal/adapters/repository"
-	"vaibe-os/cli/internal/app/run/mailbox"
+
 	"vaibe-os/cli/internal/drivers/extensionhttp"
 	"vaibe-os/cli/internal/drivers/starscript"
 	"vaibe-os/cli/internal/usecase/scripts"
@@ -90,7 +90,7 @@ func Main(ctx context.Context, c *cli.Command) error {
 	input := map[string]any{}
 	var capability starscript.Call
 	if script.Core && script.Name == "mailbox" {
-		return mailbox.Run(ctx, root, script, all, command, args, c.Writer)
+		return errors.New("shared mail is available via vaibe server")
 	}
 	if command == "guard" {
 		return errors.New("use vaibe instance guards")

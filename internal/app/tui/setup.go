@@ -15,19 +15,16 @@ import (
 	"vaibe-os/cli/internal/usecase/packagesource"
 )
 
-func setupMenu(advanced *command, directory, relayOverride string) *command {
+func setupMenu(advanced *command, directory string) *command {
 	browser := *advanced
 	browser.name = "Advanced"
 	browser.usage = "Open the CLI command browser"
-	paths := repository.ResolveRelayPaths(directory, relayOverride)
 	switch {
-	case advanced.name == "relay":
-		return taskGroup("Manage this relay", "", relayStatusMenu(paths), relayInvitationsMenu(paths.State), relayOfficesMenu(paths.State), &browser)
 	case advanced.child("instance") != nil:
 		root, _ := (repository.Instances{}).Find(directory)
-		return taskGroup("Configure this instance", "", networkMenu(root), harnessMenu(root), packagesMenu(root), &browser)
+		return taskGroup("Configure this instance", "", harnessMenu(root), packagesMenu(root), &browser)
 	default:
-		return taskGroup("Set up vAIbe-OS", "", instanceSetup(directory), relaySetup(paths.State))
+		return taskGroup("Set up vAIbe-OS", "", instanceSetup(directory))
 	}
 }
 

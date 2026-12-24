@@ -160,14 +160,13 @@ func TestWorkspaceMenuFiltersCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		menu, _ := workspaceMenu(tree, directory, override)
+		menu, _ := workspaceMenu(tree, directory)
 		return menu
 	}
 
 	directory := t.TempDir()
 	first := load(t, directory, "")
-	if len(first.children) != 2 || !slices.Equal(first.children[0].path, []string{"vaibe", "instance", "new"}) ||
-		!slices.Equal(first.children[1].path, []string{"vaibe", "relay", "init"}) {
+	if len(first.children) != 1 || !slices.Equal(first.children[0].path, []string{"vaibe", "instance", "new"}) {
 		t.Fatalf("unexpected setup catalog: %#v", first.children)
 	}
 	if err := os.WriteFile(filepath.Join(directory, "vaibe.yaml"), []byte("schema: {kind: Instance, version: 1.0}\nname: Example\n"), 0o600); err != nil {
@@ -178,23 +177,6 @@ func TestWorkspaceMenuFiltersCommands(t *testing.T) {
 		t.Fatal("instance catalog is not scoped")
 	}
 
-	relayDir := filepath.Join(directory, "relay state")
-	if err := os.Mkdir(relayDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(relayDir, "relay.yaml"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, location := range [][2]string{{directory, "relay state"}, {relayDir, ""}} {
-		relay := load(t, location[0], location[1])
-		if relay.name != "relay" || relay.child("instance") != nil {
-			t.Fatal("relay catalog is not scoped")
-		}
-		args, _, err := relay.child("office").child("list").invocation([]value{{}})
-		if err != nil || !slices.Contains(args, "--state-dir="+relayDir) {
-			t.Fatalf("invocation = %q, %v", args, err)
-		}
-	}
 }
 
 func TestInstanceWizardCollectsRepeatableFlags(t *testing.T) {

@@ -10,7 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"vaibe-os/cli/internal/app/installpackage"
-	"vaibe-os/cli/internal/app/network"
 )
 
 type taskMenuContent struct {
@@ -48,11 +47,10 @@ type taskStep struct {
 }
 
 type taskRun struct {
-	label       string
-	steps       []taskStep
-	next        int
-	relayReady  bool
-	relayState  string
+	label string
+	steps []taskStep
+	next  int
+
 	editAddress bool
 	portInUse   bool
 }
@@ -85,13 +83,8 @@ func (m *model) finishTaskStep(result finished) tea.Cmd {
 			m.status = "Could not regenerate harness files"
 			return nil
 		}
-		var addressInUse *network.ListenAddressInUseError
-		run.portInUse = errors.As(result.err, &addressInUse)
 		m.status = "Could not " + step.label
 		return nil
-	}
-	if m.relayInit {
-		run.relayReady, run.relayState = true, m.relayState
 	}
 	run.next++
 	if run.next < len(run.steps) {
@@ -178,12 +171,7 @@ func (m *model) editTaskListen() tea.Cmd {
 }
 
 func (m *model) leaveTask() tea.Cmd {
-	run := m.taskRun
 	m.taskRun, m.problem, m.page = nil, "", menuPage
-	if run.relayReady {
-		m.relayInit, m.relayState = true, run.relayState
-		m.refreshWorkspace()
-	}
 	return m.loadTaskMenu(m.frame().group)
 }
 

@@ -61,7 +61,7 @@ docker run --rm ghcr.io/vaibe-os/cli:main --version
 Use a release tag such as `v0.1.0` once its image has been published to pin
 the Docker version. To operate on files in a checkout, mount it at
 `/workspace`. See [Deploy with Docker Compose](docs/network.md#deploy-with-docker-compose)
-for a relay service.
+for the team service.
 
 ## Build from source
 
@@ -78,19 +78,8 @@ make test
 vaibe tui
 ```
 
-In an ordinary directory, choose **Create an instance** or **Set up a relay**.
-The instance wizard lets you choose harnesses and packages during setup.
-
-In an instance, choose **Network**, **Harnesses**, or **Packages**. Connect
-instances with an invitation link, manage the AI tools used by the workspace,
-or install packages from the catalog, a Git URL, or a local directory.
-Choose **Installed packages** under **Packages** to see what is available in
-the current instance.
-
-In a relay directory, choose **Relay status**, **Invitations**, or **Offices**.
-Use `vaibe tui --state-dir <dir>` for a relay with a custom state directory.
-The instance and relay menus also have **Advanced** for their CLI commands
-and flags.
+Choose **Create an instance** in an ordinary directory. In an instance,
+use **Harnesses**, **Packages** or **Advanced**. Team setup lives in the web panel.
 
 Use the arrow keys to choose an action and **Enter** to continue. Use **Esc**
 to go back and **Ctrl+C** to cancel a running operation. Press **q** or **й**
@@ -172,22 +161,9 @@ appear in the `checks` array.
 
 ## Connect instances
 
-Use `vaibe network join` to connect an instance, `vaibe message send` to
-send a message, and `vaibe message inbox` to review incoming messages. See [Inter-instance networking](docs/network.md) for
-direct, relay, and full-mesh setup, package-defined types, and task proposals.
-Use the [shared team mailbox](docs/network.md#share-a-team-mailbox-across-git-clones)
-when several Git clones work under one network identity. On a server already
-registered with a managed relay, run `vaibe team serve` and keep
-`vaibe message sync --watch` running separately for inter-instance delivery.
-Create a single-use link with `vaibe team invite "Alice"`. In the member's
-clone, `vaibe network join "$INVITE"` recognizes the team link and enrolls
-that device through the same relay. No public mailbox endpoint is needed.
-In the server checkout, `vaibe message inbox` and `vaibe message show`
-report the current audience and assignee in `team_address` for team mail.
-A managed relay can start from `vaibe.yaml` or from addresses supplied through
-flags or environment variables. Preserve its runtime directory across deployments.
-See [Deploy a relay from Git](docs/network.md#deploy-a-relay-from-git)
-and [Deploy with Docker Compose](docs/network.md#deploy-with-docker-compose).
+Run `vaibe server` with a separate PostgreSQL database and persistent checkouts.
+See [Server configuration, access and recovery](docs/network.md). Local instance
+commands require neither a running server nor a database.
 
 ## Configure harnesses
 
@@ -312,15 +288,3 @@ need separate copies of `AGENTS.md`. Link fragments are preserved.
 
 See the [changelog](CHANGELOG.md), [contribution guide](CONTRIBUTING.md), and
 [MIT license](LICENSE).
-
-## Task clarification
-
-Send new proposals with `vaibe message send --package project-management --type task.proposal --version 2 --visibility assigned --member <member> --file - <peer>`.
-Supply title, expected_outcome, requirements and acceptance_criteria as JSON.
-The rendered description must fit GitLab. The signed envelope limit is 16 MiB.
-A publishing scan of the selected Core tracks explicit clarification comments
-on existing drafts. Use `vaibe message inbox` and `vaibe message show` in the
-author's own instance. Claim the question, then pass approved JSON with a
-text field to `vaibe message decide --package project-management --type task.proposal.answer --version 1 --sender <sender> --lease <lease> --file - <question-id>`.
-Question and answer types are linked replies. Only a separate decision
-on the root proposal finishes its review. Upgrade the relay before clients.
