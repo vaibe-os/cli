@@ -1,10 +1,12 @@
-# vaibe
+# vAIbe-OS CLI
 
 [![Latest release](https://img.shields.io/github/v/release/vaibe-os/cli)](https://github.com/vaibe-os/cli/releases/latest) [![Package CLI](https://github.com/vaibe-os/cli/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/vaibe-os/cli/actions/workflows/package.yml)
 
-Command-line utility for vAIbe OS.
+vAIbe-OS is an open-source operating system for working with AI. You set the goal and decide which results to accept. The `vaibe` CLI sets up a folder where your AI agent can read project decisions, work on tasks and save results for review. We call that folder an **instance**. Open it in your editor, start another chat or inspect the files yourself. You can use one locally or connect separate team instances through a server.
 
-See [package schemas and migration](docs/package-schemas.md) for the new core field, schema commands and upgrade procedure.
+[Website](https://vaibe-os.github.io/) · [По-русски](https://vaibe-os.github.io/ru/) · [Install](#install-the-cli) · [Personal walkthrough](#try-a-personal-task) · [Team walkthrough](#try-a-team-handoff) · [Support](https://github.com/vaibe-os/cli/issues)
+
+**Choose a build.** For the personal walkthrough use the stable v0.1.0 release and Git. For team messaging, startup assistance and the rest of this reference use the development build of `main`. The server and CLI should come from the same commit. Check the [package schemas and migration guide](docs/package-schemas.md) before upgrading an existing instance.
 
 ## Install the CLI
 
@@ -52,13 +54,57 @@ Install the current build of a branch
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vaibe-os/cli/main/scripts/install.ps1))) -Revision main
 ```
 
-Run `vaibe --version` to check the installed version.
+### Verify the installation
 
-The steps below describe the current `main` build. The v0.1.0 release predates the team server and startup commands. Compare the installed path with `command -v vaibe` or `Get-Command vaibe` if two installations coexist.
+Open a new terminal. Check the version and available commands.
+
+```sh
+vaibe --version
+```
+
+```sh
+vaibe --help
+```
+
+If the wrong executable starts, check `command -v vaibe` or `Get-Command vaibe`. For team work look for `device` and `message`. If the branch package is unavailable or out of date, [build from source](#build-from-source) and use `bin/vaibe` from that checkout.
+
+## Try a personal task
+
+Use Git and a Codex-enabled editor. From a parent directory, create a new folder with the v0.1.0 packages. No server is required.
+
+```sh
+vaibe instance new --harness codex --core github.com/vaibe-os/core@v0.1.0 --package github.com/vaibe-os/project-management@v0.1.0 personal
+```
+
+Open the entire `personal` folder in the editor. In its terminal, run the following command and look for `codex` marked `enabled`.
+
+```sh
+vaibe harness list
+```
+
+1. Ask your agent to create a project called **Workshop** with a task called **outline**. Open the task and check the goal together.
+2. Ask it to work on the task. “Plan a 20-minute workshop on giving feedback. Reserve the last five minutes for questions. Save a timed agenda in `results/v1/agenda.md` inside the task and wait for my review.”
+3. Open `projects/Workshop/tasks/001-outline/results/v1/agenda.md` if this is your first task. Check that the activities take 15 minutes and questions take five.
+4. Start a new chat in the same folder. Ask the agent to read the decision and the agenda, shorten the workshop to 15 minutes and save a separate v2. Check that v2 still leaves five minutes for questions and v1 is unchanged. Anyone with the files can compare the two versions.
+
+## Try a team handoff
+
+Use **main**. Start with one question and two projects, Support and Engineering. Decide who may read the question, who will check the evidence and who may respond to the customer. Each enrolled member of either instance can read the exchange. Keep personal notes and credentials out of it.
+
+1. An operator [deploys the server](docs/network.md#deploy-with-docker-compose). A maintainer of both GitLab projects registers the two instances, enables both directions, checks each employee's GitLab membership and matching member card, and privately issues a separate invitation per device. Follow [access and onboarding](docs/network.md#access-and-onboarding). A grant to view the panel is separate from enrollment.
+2. In each local instance folder, run `vaibe device join` and paste the invitation at the hidden prompt. Run `vaibe device status` and check the project and member.
+3. In Support, save “R-104 shows no payment. What can we confirm before replying?” in `request.md`. Send it with `vaibe message send --to 2 --file request.md`. Replace 2 with Engineering's project ID.
+4. In Engineering, run `vaibe message inbox --pending`. Use the actual message ID in place of 101. Run `vaibe message read 101`. Put the reason for taking the request in `reason.md` and run `vaibe message decide --decision accepted --file reason.md 101`.
+5. Check the tracker with your own access. In this example a consultant reports that the last sync ran at 10:12, before payment. Save that source, the unknown cause and the next check in `result.md`. Run `vaibe message reply --file result.md 101`.
+6. In Support, run `vaibe message inbox`. Check that the result refers to the original request, then review the wording before replying to the customer. The timestamp alone explains neither the cause nor the fix date.
+
+See [message commands](#connect-instances) for clarification, retries and revocation.
+
+## More installation options
 
 ### Optional user setup
 
-The interactive installer offers Codex, Claude Code, both or neither. You can also choose later.
+On `main` the interactive installer offers Codex, Claude Code, both or neither. You can also choose later.
 
 ```sh
 vaibe agent install codex
@@ -95,7 +141,7 @@ With the matching packages installed, `vaibe run youtrack context get --task pro
 
 ## Build from source
 
-Use Go 1.27 or later.
+Check out the [CLI repository](https://github.com/vaibe-os/cli) at the same revision as the server. In the repository root, use Go 1.27 or later and Make.
 
 ```sh
 make build
